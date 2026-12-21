@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "budugu"
+version = "0.1.0"
+description = "Self-hosted personal assistant with Telegram, Hermes and a private tracker"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "requests>=2.32,<3",
+    "python-dotenv>=1.1,<2",
+    "google-auth>=2.40,<3",
+    "PyYAML>=6,<7",
+    "tzdata>=2025.1",
+]
+
+[project.scripts]
+budugu = "budugu.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["budugu*"]
+
+[tool.setuptools.data-files]
+"share/budugu/hermes" = ["deploy/hermes/gateway.py", "deploy/hermes/ledger_mcp.py", "deploy/hermes/SOUL.md"]
+"share/budugu/hermes/skills/budugu-tracker" = ["deploy/hermes/skills/budugu-tracker/SKILL.md"]
+"share/budugu/hermes/skills/today" = ["deploy/hermes/skills/today/SKILL.md"]
+"share/budugu/hermes/skills/source-nutrition" = ["deploy/hermes/skills/source-nutrition/SKILL.md"]
+"share/budugu/hermes/skills/workbook-design" = ["deploy/hermes/skills/workbook-design/SKILL.md"]
+"share/budugu/hermes/skills/proactive-assistant" = ["deploy/hermes/skills/proactive-assistant/SKILL.md"]
+"share/budugu/hermes/skills/notion-tracker" = ["deploy/hermes/skills/notion-tracker/SKILL.md"]

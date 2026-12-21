@@ -1,0 +1,18 @@
+"""Run the installed Hermes gateway while retaining updates queued during migration."""
+import sys
+
+from hermes_cli.main import main
+from telegram.ext import Updater
+
+
+start_polling = Updater.start_polling
+
+
+async def keep_queued_updates(self, *args, **kwargs):
+    kwargs['drop_pending_updates'] = False
+    return await start_polling(self, *args, **kwargs)
+
+
+Updater.start_polling = keep_queued_updates
+sys.argv = ['hermes','gateway','run','--no-supervise','-v']
+raise SystemExit(main())

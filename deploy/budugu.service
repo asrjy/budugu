@@ -1,0 +1,28 @@
+[Unit]
+Description=Budugu private Telegram assistant
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=budugu
+StateDirectoryMode=0700
+WorkingDirectory=/opt/budugu
+Environment=BUDUGU_STATE_DIR=/var/lib/budugu
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/budugu/budugu.env
+LoadCredential=google-service-account.json:/etc/budugu/google-service-account.json
+ExecStart=/opt/budugu/.venv/bin/python -m budugu
+Restart=on-failure
+RestartSec=12s
+TimeoutStopSec=60s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target

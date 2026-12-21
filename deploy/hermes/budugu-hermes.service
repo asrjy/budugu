@@ -1,0 +1,30 @@
+[Unit]
+Description=Budugu Hermes Telegram assistant
+After=network-online.target budugu.service
+Wants=network-online.target
+Requires=budugu.service
+
+[Service]
+Type=simple
+User=budugu-hermes
+Group=budugu-hermes
+StateDirectory=budugu-hermes
+StateDirectoryMode=0700
+WorkingDirectory=/var/lib/budugu-hermes/workspace
+Environment=HOME=/var/lib/budugu-hermes
+Environment=HERMES_HOME=/var/lib/budugu-hermes
+Environment=PYTHONDONTWRITEBYTECODE=1
+EnvironmentFile=/etc/budugu/hermes.env
+ExecStart=/usr/local/lib/hermes-agent/venv/bin/python /opt/budugu/hermes/gateway.py
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=215s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
