@@ -4,6 +4,12 @@ Your own personal assistant in Telegram. Budugu combines a tool-using [Hermes Ag
 
 [**Explore the interactive system blueprint**](docs/index.html) · [Architecture diagram](ARCHITECTURE.md)
 
+Choose where to run Budugu.
+
+- [On your laptop](#run-on-your-laptop) — keep a terminal open while your computer is awake.
+- [On your own VPS](#run-continuously) — run continuously using systemd.
+- [Alongside an existing Budugu on a shared VPS](#host-another-budugu) — give each owner their own bot, state and service.
+
 ## What it does
 
 - Logs meals, calories and macros, habits, workouts, and everyday notes. It can correct, move, delete and restore entries.
@@ -139,6 +145,27 @@ Budugu's default model is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter. Vo
 
 The relay records reservations and reported upstream costs in `budget.sqlite`, blocking additional paid requests when the configured allowance is exhausted. Actual provider charges, model availability and external hosting costs depend on your accounts. See [OpenRouter pricing](https://openrouter.ai/models). Deterministic ledger operations and worker reminders continue without paid inference. Use `/spend` in the standalone bot. The provider dashboard also shows actual account usage. The cap governs calls through the Budugu relay.
 
+## Run on your laptop
+
+Budugu works on macOS, Linux, and Windows through WSL2. You can talk to the Telegram bot from your phone while the assistant runs on your laptop. All network connections are outbound, and the private relay listens on your own computer.
+
+1. Install Python 3.11+, Git and Hermes using [step 1 of the quick start](#1-install-prerequisites). Install FFmpeg if you want voice notes.
+2. Clone the repository, install the Python package and create your own `.env` using [steps 2–3](#2-clone-and-install-budugu).
+3. Pair the bot and leave it running in a terminal.
+
+```sh
+cd ~/budugu       # or the directory where you cloned the repository
+source .venv/bin/activate
+budugu setup     # first time only; send the pairing message in Telegram
+budugu start
+```
+
+If you closed the terminal or restarted your laptop, reopen the checkout, activate the virtual environment and run `budugu start` again. Keep the same `.env` and state directory to retain your history and settings. Press Ctrl+C to stop the launcher.
+
+Your computer needs internet access and must stay awake to receive messages and run reminders or scheduled jobs on time. A terminal multiplexer can keep the process alive when you detach from the terminal. It cannot keep the laptop awake during sleep. With the optional tracker credentials blank, the personal ledger is stored entirely in local SQLite. Model requests still go to OpenRouter, and Telegram provides the chat interface.
+
+You can later move to a VPS by stopping the laptop instance, copying its private state, configuration and integration credentials to the server, adjusting the paths, and starting the same bot there. Use a single running instance for each Telegram token.
+
 ## Run continuously
 
 A local machine works while it stays awake. For continuous operation, run Budugu on a small Linux server with outbound internet access. The Hermes bridge listens only on loopback by default. No public web server, reverse proxy or change to existing websites is required for the native setup.
@@ -167,25 +194,184 @@ systemctl --user enable --now budugu.service
 journalctl --user -u budugu.service -f
 ```
 
-For execution after logout, enable lingering for that Linux account if the host administrator allows it. A macOS user can run the launcher in a long-lived terminal session. Stop the service before running setup or check.
+For execution after logout, enable lingering for that Linux account if the host administrator allows it. Stop the service before running setup or check. If your server already runs Budugu, use the separate-instance procedure below.
 
 ## Host another Budugu
 
-Create a new bot token, private Notion page and integration, and an independent service for each owner. The same product code can be reused. Use a separate operating-system account or container for independently trusted owners. The agent has local terminal tools, and a native instance is designed for its own trusted owner.
+You can run multiple Budugus on one VPS. Each has its own Telegram bot and owner pairing, worker, Hermes profile, and ledger. The Hermes runtime can be shared as a read-only dependency. For a friend, use a separate unprivileged Linux account or container so the agent's terminal has the file permissions of that account. You can operate the service for them while they interact with it entirely through Telegram.
 
 | Configuration | Per instance |
 | --- | --- |
-| `TELEGRAM_BOT_TOKEN`, owner pairing | Unique |
+| OS account and service name | Unique for separate owners |
+| `TELEGRAM_BOT_TOKEN`, owner pairing | Unique bot token; paired to the intended owner |
 | `BUDUGU_STATE_DIR` | Unique directory |
 | `BUDUGU_HERMES_HOME` | Unique profile (defaults to state directory's `hermes`) |
 | `BUDUGU_BRIDGE_PORT` | Unique port on a shared host (default 18769) |
 | Notion page/integration, Sheets credentials | Own private tracker |
 | Garmin / Hevy | Optional owner-specific credentials |
-| OpenRouter key | Owner-specific or shared by the host |
+| OpenRouter key | Own key, or a separate key funded by the host's account |
 
-When instances share the same OpenRouter key, the host can set `BUDUGU_BUDGET_DB` to a shared SQLite budget file and the same monthly cap, with appropriate filesystem permissions. SQLite needs a local filesystem supporting file locks. A shared budget file deliberately shares spending accounting across those instances. For separately administered hosts, prefer distinct capped provider keys. Keep each owner's state, credentials and profile private.
+### Shared VPS example (Ubuntu/Debian with systemd)
 
-Run a separately configured instance by specifying its environment file, for example `budugu --env-file /private/alex/.env start`. Use absolute paths for instance state and credentials in a service configuration.
+This example provisions a second instance for Alex under `/home/budugu-alex`, with its own service and bridge at port 18770. Use a different name and an available port for each additional instance. The original deployment uses port 18769 and the legacy `budugu.service` and `budugu-hermes.service` units. Leave those units and their installation paths in place.
+
+**1. Prepare the new account and its source code.** On the VPS, as the host administrator, check disk space, memory and existing listening ports. Create a Linux account without administrator privileges.
+
+```sh
+df -h /
+free -h
+sudo ss -ltnp
+
+sudo adduser --disabled-password --gecos "" budugu-alex
+sudo chmod 700 /home/budugu-alex
+sudo install -d -m 700 -o budugu-alex -g budugu-alex /home/budugu-alex/budugu
+```
+
+If the VPS already has Python 3.11+, its venv module and Git, reuse them. Install any missing prerequisites from the [quick start](#1-install-prerequisites). Keep your existing services running.
+
+For a private repository, you can transfer a source archive from your laptop. This also lets you provision an instance without giving the new owner a GitHub credential. Run these commands inside your existing Budugu clone on your laptop, replacing the example SSH destination with your server login.
+
+```sh
+git archive --format=tar.gz -o /tmp/budugu-source.tar.gz HEAD
+scp /tmp/budugu-source.tar.gz admin@your-vps:~/budugu-source.tar.gz
+```
+
+Back on the VPS, hand the archive to the new account and install the package as that account.
+
+```sh
+sudo install -m 600 -o budugu-alex -g budugu-alex ~/budugu-source.tar.gz /home/budugu-alex/budugu-source.tar.gz
+sudo -iu budugu-alex
+tar -xzf ~/budugu-source.tar.gz -C ~/budugu
+cd ~/budugu
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e .
+cp .env.example .env
+chmod 600 .env
+```
+
+Alternatively, if Alex has repository access, clone it into the new account's home and install from the clone. The source archive contains tracked project files, and each instance supplies its own private configuration.
+
+**2. Configure the instance.** The existing legacy deployment places Hermes at `/usr/local/lib/hermes-agent/venv/bin/python`. If that runtime is executable and its libraries are readable by the new account, reuse it; its installation should be maintained by the host administrator. You can test it while logged into the new account.
+
+```sh
+/usr/local/lib/hermes-agent/venv/bin/python -c 'from hermes_cli.main import main; from mcp.server.fastmcp import FastMCP; from telegram.ext import Updater'
+```
+
+If the shared runtime is unavailable, install Hermes under the new account using the official guide, and leave `BUDUGU_HERMES_PYTHON` empty for automatic detection or specify that account's Hermes Python path.
+
+Edit `/home/budugu-alex/budugu/.env` as the new account. Ask Alex to create a fresh Telegram bot with BotFather and a private Notion page and integration if they want the tracker. They can leave fitness credentials blank.
+
+```sh
+nano .env
+```
+
+```dotenv
+TELEGRAM_BOT_TOKEN=
+OPENROUTER_API_KEY=
+BUDUGU_TIMEZONE=Asia/Kolkata
+BUDUGU_MONTHLY_BUDGET_USD=2
+BUDUGU_STATE_DIR=/home/budugu-alex/.budugu-state
+BUDUGU_HERMES_HOME=/home/budugu-alex/.budugu-state/hermes
+BUDUGU_BRIDGE_PORT=18770
+BUDUGU_HERMES_PYTHON=/usr/local/lib/hermes-agent/venv/bin/python
+NOTION_API_KEY=
+NOTION_PARENT_PAGE=
+BUDUGU_NOTION_LAYOUT=page
+```
+
+Set the budget to the amount you actually want Alex to use. If you are paying for their requests, make a separate OpenRouter key in your funded account and set a key-level [credit limit and reset interval](https://learn.openrouter.ai/courses/first-request/create-an-api-key). Each key draws from your account balance. A provider limit blocks additional requests once it is reached, and already in-flight requests can finish. Leave headroom accordingly.
+
+**3. Pair Alex and verify the new bot.** While still logged into the new account, run the setup and launch commands.
+
+```sh
+budugu --env-file "$HOME/budugu/.env" setup
+budugu --env-file "$HOME/budugu/.env" start
+```
+
+Give the one-time pairing message to Alex privately and have them send it in their own bot's Telegram conversation. Ask them to send a test message and a tracker entry. Once the test passes, press Ctrl+C and return to your administrator shell with `exit`.
+
+**4. Install a dedicated systemd service.** As administrator, run `sudoedit /etc/systemd/system/budugu-alex.service` and save the following contents. The service runs under the new account and has its own restart behavior.
+
+```ini
+[Unit]
+Description=Budugu personal assistant for Alex
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=budugu-alex
+Group=budugu-alex
+WorkingDirectory=/home/budugu-alex/budugu
+Environment=HOME=/home/budugu-alex
+ExecStart=/home/budugu-alex/budugu/.venv/bin/budugu --env-file /home/budugu-alex/budugu/.env start
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=75
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemd-analyze verify /etc/systemd/system/budugu-alex.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now budugu-alex.service
+sudo systemctl status budugu-alex.service
+sudo journalctl -u budugu-alex.service -f
+```
+
+The new bot uses outbound connections to Telegram and its integrations, so you need no public port or reverse proxy. Check its Telegram replies and the journal after startup. To stop or restart the new bot, target its own service.
+
+```sh
+sudo systemctl stop budugu-alex.service
+sudo systemctl start budugu-alex.service
+sudo systemctl restart budugu-alex.service
+```
+
+### Who manages the new instance?
+
+- **Host-managed** — you keep the new Linux account without SSH login, manage its service and place its credentials in its private directory. The owner uses Telegram, including Hermes' terminal and skill tools within that account.
+- **Owner-managed** — give the owner their own unprivileged account and SSH public-key access if they need to administer the checkout themselves. They can install and run Budugu and may use a user-level service as shown above. Keep credentials and personal data in private directories, limit the account's permissions, and review the host's resource allocation. A dedicated container or VPS provides a stronger boundary when hosting people you do not trust with access to your server.
+
+For the owner-managed option, ask Alex for their SSH **public** key. On a fresh account, install that public key from your administrator shell. Replace the example file path with the public key file you received.
+
+```sh
+sudo install -d -m 700 -o budugu-alex -g budugu-alex /home/budugu-alex/.ssh
+sudo install -m 600 -o budugu-alex -g budugu-alex /path/to/alex.pub /home/budugu-alex/.ssh/authorized_keys
+```
+
+They can then use `ssh budugu-alex@your-vps` if the existing SSH server permits public-key login for that account. If they run a user-level service, keep the administrator-managed service for the new token stopped to avoid two pollers.
+
+### Additional instances for the same owner
+
+Within your own trusted OS account you can use the same checkout and Python virtual environment. Create a separate environment file such as `.env.second` with another Telegram bot token, a unique bridge port, and a separate state directory. Use a different tracker page or spreadsheet and an empty owner ID for pairing. The Hermes home defaults to the instance state directory.
+
+```sh
+cp .env.example .env.second
+chmod 600 .env.second
+# Edit .env.second with its own token, keys and paths:
+# BUDUGU_STATE_DIR=.budugu-second
+# BUDUGU_BRIDGE_PORT=18771
+budugu --env-file .env.second setup
+budugu --env-file .env.second start
+```
+
+Keep the two launchers in separate terminal sessions or uniquely named services. Run them from the checkout directory for relative paths, or use absolute state and credential paths. The launcher honors already-exported environment variables ahead of the selected file, so use clean terminal sessions without conflicting instance variables.
+
+### Sharing one OpenRouter account
+
+Separate API keys with their own limits let you share the same funded account without distributing your existing key. Budugu also supports a literal shared key and common budget ledger, via `BUDUGU_BUDGET_DB=/absolute/path/budget.sqlite`. All instances participating in that ledger should use the same cap and time zone, and need permission to update the file and SQLite's sidecar files. Reserve this shared filesystem arrangement for instances under the same trusted administration, since each participating account can modify the budget database. Independent budget files have independent caps, even when they use a common upstream key.
+
+### Update or remove a second instance
+
+Stop only its service before updating or checking its configuration. For a Git checkout, update the source and reinstall the package in that account's virtual environment. For a source archive, transfer a new archive and extract it into a fresh release directory, install it, then update the service's working directory and executable path. Keep the absolute state directory, environment file and integration credentials outside any replaced files. Restart the dedicated service after the update.
+
+To take the instance offline, run `sudo systemctl disable --now budugu-alex.service`. Keep its private data directory for backup or migration.
 
 ## Data and maintenance
 

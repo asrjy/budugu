@@ -43,9 +43,20 @@
 </section>
 
 <section id="instance" data-title="Instance configurator">
-<p class="eyebrow">Deployment</p><h2>Design your own instance</h2><p class="section-intro">Choose the tracker and optional connections. This generates an illustrative environment snippet and updates the ecosystem map. Keys remain blank and the blueprint sends no network requests.</p>
-<div class="config"><div class="panel"><div class="field"><label for="mode">Agent mode</label><select id="mode"><option value="hermes">Hermes · full personal assistant</option><option value="standalone">Standalone · lightweight bot</option></select></div><div class="field"><label for="backend">Tracker</label><select id="backend"><option value="notion">Notion · daily page</option><option value="database">Notion · databases</option><option value="sheets">Google Sheets</option><option value="local">Local SQLite only</option></select></div><label class="check"><input id="garmin-on" type="checkbox"> Garmin health measurements</label><label class="check"><input id="hevy-on" type="checkbox"> Hevy workouts</label><div class="field"><label for="zone">Time zone</label><select id="zone"><option>UTC</option><option>Asia/Kolkata</option><option>Europe/London</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Asia/Singapore</option></select></div><p class="status" id="config-note"></p></div><div class="panel"><h3>Your configuration</h3><pre id="env-output" aria-live="polite"></pre><button class="action" id="copy-env">Copy example</button><p class="caption" id="copy-status" role="status"></p><h4 style="margin-top:16px">Launch commands</h4><pre id="launch-output"></pre><a href="../README.md">Full installation &amp; credential guide ↗</a></div></div>
-<div class="grid2" style="margin-top:16px"><div class="card"><h3>Native installation</h3><p>Python virtual environment for Budugu, the upstream Hermes installation, a private environment file, and <code>budugu setup</code>. Setup checks credentials and pairs one owner. A generated bridge key authenticates both model and tool requests.</p><p><code>budugu start</code> supervises both processes. A user-level systemd service can restart the launcher on Linux.</p></div><div class="card"><h3>Additional owners</h3><p>Each owner needs a distinct bot token, Telegram pairing, state directory, Hermes profile, and tracker permissions. On a shared host, choose a distinct loopback port per instance. Use separate OS accounts or containers for independent owners.</p><p>A shared OpenRouter key can use a common budget SQLite file with an aligned cap and controlled permissions. The local terminal inherits its OS user's access.</p></div></div>
+<p class="eyebrow">Deployment</p><h2>Design your own instance</h2><p class="section-intro">Choose where to run the assistant, its tracker and optional connections. This generates an actual configuration example and updates the ecosystem map. Keys remain blank and the blueprint sends no network requests.</p>
+<div class="config"><div class="panel"><div class="field"><label for="deployment">Where to run</label><select id="deployment"><option value="laptop">My laptop · terminal</option><option value="server">Own VPS · systemd</option><option value="shared">Shared VPS · additional owner</option><option value="second">Same account · second bot</option></select></div><div class="field"><label for="mode">Agent mode</label><select id="mode"><option value="hermes">Hermes · full personal assistant</option><option value="standalone">Standalone · lightweight bot</option></select></div><div class="field"><label for="backend">Tracker</label><select id="backend"><option value="notion">Notion · daily page</option><option value="database">Notion · databases</option><option value="sheets">Google Sheets</option><option value="local">Local SQLite only</option></select></div><label class="check"><input id="garmin-on" type="checkbox"> Garmin health measurements</label><label class="check"><input id="hevy-on" type="checkbox"> Hevy workouts</label><div class="field"><label for="zone">Time zone</label><select id="zone"><option>UTC</option><option>Asia/Kolkata</option><option>Europe/London</option><option>America/New_York</option><option>America/Los_Angeles</option><option>Asia/Singapore</option></select></div><p class="status" id="config-note"></p></div><div class="panel"><h3>Your configuration</h3><pre id="env-output" aria-live="polite"></pre><button class="action" id="copy-env">Copy example</button><p class="caption" id="copy-status" role="status"></p><h4 style="margin-top:16px">Launch commands</h4><pre id="launch-output"></pre><a id="deployment-guide" href="../README.md#run-on-your-laptop">Laptop setup guide ↗</a></div></div>
+<div class="grid3" style="margin-top:16px">
+<div class="card"><h3>Laptop</h3><p>Install Python and Hermes, then run <code>budugu setup</code> once and <code>budugu start</code> whenever you want the bot online. Your phone can send Telegram messages while the laptop stays awake. State survives restarts.</p><p><a href="../README.md#run-on-your-laptop">Terminal walkthrough ↗</a></p></div>
+<div class="card"><h3>Shared VPS</h3><p>Make a separate Linux account and service for each owner. Reuse an administrator-maintained Hermes runtime, choose a free private bridge port and install a new checkout or source archive in that account. The host can manage the service while the owner talks through Telegram.</p><p><a href="../README.md#host-another-budugu">Shared VPS provisioning ↗</a></p></div>
+<div class="card"><h3>Multiple bots</h3><p>Each bot has its own token, paired owner, ledger, profile and tracker. You can fund separate capped OpenRouter keys from the same credit balance. If two bots are yours, a shared checkout with distinct environment files, state paths and ports works too.</p><p><a href="../README.md#additional-instances-for-the-same-owner">Second bot setup ↗</a></p></div>
+</div>
+<div class="table-wrap"><table><thead><tr><th>Resource</th><th>Existing instance</th><th>Additional owner example</th></tr></thead><tbody>
+<tr><td>Systemd service</td><td><code>budugu.service</code> + <code>budugu-hermes.service</code></td><td><code>budugu-alex.service</code></td></tr>
+<tr><td>Installation</td><td>Existing deployment</td><td><code>/home/budugu-alex/budugu</code></td></tr>
+<tr><td>Private bridge</td><td><code>127.0.0.1:18769</code></td><td><code>127.0.0.1:18770</code> if free</td></tr>
+<tr><td>Persistent state</td><td>Existing state and profile</td><td><code>/home/budugu-alex/.budugu-state</code></td></tr>
+<tr><td>Owner and integrations</td><td>Existing credentials</td><td>New private bot, pairing and tracker credentials</td></tr>
+</tbody></table></div><p class="caption">Example of adding a portable instance beside the legacy systemd deployment. Each process uses its own state and local port. The new instance needs outbound internet access.</p>
 </section>
 
 <section id="data" data-title="Ledger &amp; tracker">
@@ -207,21 +218,29 @@ $("next").addEventListener("click",()=>showFlow(flowIndex,Math.min(flows[flowInd
 showFlow(0);
 function updateConfig(){
  const mode=$("mode").value,backend=$("backend").value,garmin=$("garmin-on").checked,hevy=$("hevy-on").checked;
- const lines=["TELEGRAM_BOT_TOKEN=","OPENROUTER_API_KEY=","BUDUGU_TIMEZONE="+$("zone").value,"BUDUGU_MONTHLY_BUDGET_USD=8","BUDUGU_STATE_DIR=.budugu-state","BUDUGU_BRIDGE_PORT=18769"];
+ const deployment=$("deployment").value,shared=deployment==="shared",second=deployment==="second";
+ const state=shared?"/home/budugu-alex/.budugu-state":second?".budugu-second":".budugu-state";
+ const port=shared?"18770":second?"18771":"18769";
+ const lines=["TELEGRAM_BOT_TOKEN=","OPENROUTER_API_KEY=","BUDUGU_TIMEZONE="+$("zone").value,"BUDUGU_MONTHLY_BUDGET_USD="+(shared?"2":"8"),"BUDUGU_STATE_DIR="+state,"BUDUGU_BRIDGE_PORT="+port];
+ if(shared&&mode==="hermes")lines.push("BUDUGU_HERMES_PYTHON=/usr/local/lib/hermes-agent/venv/bin/python");
  if(backend==="notion"||backend==="database")lines.push("","NOTION_API_KEY=","NOTION_PARENT_PAGE=","BUDUGU_NOTION_LAYOUT="+(backend==="database"?"database":"page"));
  if(backend==="sheets")lines.push("","BUDUGU_SPREADSHEET_ID=","GOOGLE_APPLICATION_CREDENTIALS=/private/service-account.json");
  if(garmin)lines.push("GARMIN_API_KEY=");if(hevy)lines.push("HEVY_API_KEY=");
  $("env-output").textContent=lines.join("\n");
  const suffix=mode==="standalone"?" --standalone":"";
- $("launch-output").textContent="budugu setup"+suffix+"\nbudugu start"+suffix;
+ const command=shared?'budugu --env-file "$HOME/budugu/.env"':second?"budugu --env-file .env.second":"budugu";
+ $("launch-output").textContent="source .venv/bin/activate\n"+command+" setup"+suffix+"\n"+command+" start"+suffix;
+ const guide={laptop:["run-on-your-laptop","Laptop setup guide"],server:["run-continuously","VPS service guide"],shared:["host-another-budugu","Shared VPS provisioning guide"],second:["additional-instances-for-the-same-owner","Second bot setup guide"]}[deployment];
+ $("deployment-guide").href="../README.md#"+guide[0];$("deployment-guide").textContent=guide[1]+" ↗";
  const tracker=backend==="local"?"Local-only tracker":backend==="sheets"?"Monthly Sheets tabs":backend==="database"?"Notion databases":"Notion daily page";
- $("config-note").textContent=tracker+". "+(mode==="hermes"?"Install Hermes for agent tools and jobs.":"The lightweight worker polls Telegram directly.")+" "+(garmin?"Garmin readings enabled.":"No Garmin credential needed.")+" "+(hevy?"Hevy history enabled.":"Hevy is optional.");
+ const locationNote=shared?"Use a new unprivileged account and an available port; sample budget $2. ":second?"Use a new bot token and a separate .env.second file. ":deployment==="server"?"Use a dedicated systemd service for continuous operation. ":"Keep your terminal running and laptop awake. ";
+ $("config-note").textContent=locationNote+tracker+". "+(mode==="hermes"?"Install Hermes for agent tools and jobs.":"The lightweight worker polls Telegram directly.")+" "+(garmin?"Garmin readings enabled.":"No Garmin credential needed.")+" "+(hevy?"Hevy history enabled.":"Hevy is optional.");
  const disabled=new Set();if(mode==="standalone")["hermes","memory","cron","mcp","terminal","bridge"].forEach(n=>disabled.add(n));
  if(!["notion","database"].includes(backend))disabled.add("notion");if(backend!=="sheets")disabled.add("sheets");if(!garmin)disabled.add("garmin");if(!hevy)disabled.add("hevy");
  document.querySelectorAll("[data-node]").forEach(n=>n.classList.toggle("inactive",disabled.has(n.dataset.node)));
  $("copy-status").textContent="";
 }
-["mode","backend","garmin-on","hevy-on","zone"].forEach(id=>$(id).addEventListener("change",updateConfig));updateConfig();
+["deployment","mode","backend","garmin-on","hevy-on","zone"].forEach(id=>$(id).addEventListener("change",updateConfig));updateConfig();
 $("copy-env").addEventListener("click",async()=>{try{await navigator.clipboard.writeText($("env-output").textContent);$("copy-status").textContent="Copied example configuration."}catch{const selection=window.getSelection(),range=document.createRange();range.selectNodeContents($("env-output"));selection.removeAllRanges();selection.addRange(range);$("copy-status").textContent="Example selected. Use your copy shortcut."}});
 function simulate(){
  const cap=+$("cap").value,spent=+$("spent").value,held=+$("held").value,money=v=>"$"+v.toFixed(2),remaining=Math.max(0,cap-spent-held);
