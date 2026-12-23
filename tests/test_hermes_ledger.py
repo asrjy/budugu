@@ -46,6 +46,14 @@ class HermesLedgerTests(unittest.TestCase):
         rows = list(self.store.db.execute('SELECT body FROM outbox'))
         self.assertEqual([row['body'] for row in rows],['Previously queued reminder'])
 
+    def test_garmin_command_dispatches_without_model(self):
+        self.assistant.garmin_refresh = lambda now: 'Garmin refreshed.'
+        self.assertEqual(dispatch(self.assistant,{'method':'refresh_garmin'},NOW),
+                         {'message':'Garmin refreshed.'})
+        self.assistant.command('/garmin',NOW)
+        self.assertEqual(self.store.db.execute('SELECT body FROM outbox').fetchone()[0],
+                         'Garmin refreshed.')
+
     def test_fiber_and_mobility_summary_tracks_corrections_and_missing_data(self):
         self.store.db.execute("INSERT INTO trackers (id,label,kind,position) VALUES (99,'Mobility','yes/no',2)")
         self.apply(**MEAL,fiber=7.5)

@@ -84,7 +84,7 @@ def configure_profile(state,owner,python):
     for directory in (home,runtime,workspace,home/'skills',home/'scripts'):
         directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     source = asset_directory()
-    for name in ('gateway.py','ledger_mcp.py'):
+    for name in ('gateway.py','ledger_mcp.py','telegram_commands.py'):
         shutil.copyfile(source/name,runtime/name)
     if not (home/'SOUL.md').exists():
         shutil.copyfile(source/'SOUL.md',home/'SOUL.md')

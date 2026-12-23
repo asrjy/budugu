@@ -5,12 +5,38 @@ from unittest.mock import Mock
 from zoneinfo import ZoneInfo
 
 from budugu.garmin import GarminSync, GarminPageSync, DAILY_HEADERS, LEGACY_DAILY_HEADERS
+from budugu.clients import RemoteError
 from budugu.notion import rich_text
 from budugu.notion_blocks import table_cells, cell_colors, plain_text
 from budugu.store import Store
 
 
 class GarminSyncTests(unittest.TestCase):
+    def test_manual_refresh_bypasses_retry_and_updates_page(self):
+        store = Store(':memory:')
+        self.addCleanup(store.db.close)
+        now = datetime(2026,12,23,18,0,tzinfo=ZoneInfo('Asia/Kolkata'))
+        connections = Mock()
+        connections.credential.return_value = 'configured'
+        connections.get.return_value = {'data':[{'calendarDate':'2026-12-23',
+            'movement':{'steps':{'value':8000,'goal':7000}},
+            'calories':{'burnedTotal':2200,'burnedActive':350}}]}
+        sync = GarminSync(connections,store,now)
+        sync.retry_after = float('inf')
+        page = Mock()
+        page.uses_blocks.return_value = True
+        result = sync.refresh_now(store,now,page)
+        self.assertIn('Steps: 8,000',result)
+        self.assertIn('Notion updated.',result)
+        page.sync_day.assert_called_once_with(store,'2026-12-23')
+        self.assertFalse(store.get('garmin_refresh_pending'))
+        self.assertEqual(store.get('garmin_step_goal:2026-12-23'),7000)
+
+        page.sync_day.side_effect = RemoteError('fixture unavailable')
+        result = sync.refresh_now(store,now,page)
+        self.assertIn('synchronization is queued',result)
+        self.assertIn('2026-12-23',store.get('garmin_page_days'))
+
     def test_import_on_start_log_and_next_day_with_stable_entries(self):
         store = Store(':memory:')
         self.addCleanup(store.db.close)

@@ -131,6 +131,8 @@ def run_action(assistant, operation, now):
 
 def dispatch(assistant, request, now, workbook=None, notion=None):
     method = request['method']
+    if method=='refresh_garmin':
+        return {'message':assistant.refresh_garmin(now)}
     if method=='read_entries':
         return read_entries(assistant,request.get('start'),request.get('end'),now)
     if method=='read_settings':

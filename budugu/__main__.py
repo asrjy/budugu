@@ -111,6 +111,14 @@ def run():
     if notion:
         garmin_page = GarminPageSync(notion,garmin)
         weekly = WeeklySummarySync(notion,garmin,garmin_page)
+    assistant.garmin_refresh = lambda now: garmin.refresh_now(store,now,garmin_page)
+    if not bridge and garmin.enabled:
+        try:
+            commands = [command for command in tg.api('getMyCommands') if command['command']!='garmin']
+            commands.insert(0,{'command':'garmin','description':'Refresh Garmin and tracker (no AI)'})
+            tg.api('setMyCommands',commands=commands[:100])
+        except RemoteError as exc:
+            log.warning('Could not register Garmin command: %s',exc)
     running = True
 
     def stop(_signum,_frame):

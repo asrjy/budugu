@@ -139,6 +139,8 @@ HEVY_API_KEY=
 
 Garmin refreshes today's readings when relevant entries are logged, and checks completed days at 00:15 and 08:00 local time. Hevy supplies workout history for agent queries and weekly summaries. Fitness API access uses read-only requests. A person without a watch or Hevy account can leave these fields empty.
 
+Choose `/garmin` from the Telegram command menu to pull today's latest Garmin readings immediately. Budugu saves the available measurements and updates the daily Notion page when configured. It reports whether the page was updated or synchronization is still queued. The command calls the worker directly and consumes zero AI tokens.
+
 ## Cost and models
 
 Budugu's default model is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter. Voice transcription uses `openai/whisper-large-v3-turbo`. The relay supplies the live local clock, handles chat/vision/web-search calls, and meters model charges. Set `BUDUGU_MONTHLY_BUDGET_USD` to the amount you want the instance to allow each calendar month. The default is $8, leaving some headroom on a $10 credit balance.

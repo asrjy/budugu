@@ -114,6 +114,58 @@ class GarminSync:
             if not current or json.loads(current['body'])!=value:
                 store.set_tracker(day,tracker,value)
 
+    def import_readings(self,store,readings):
+        tracker_ids = store.get('garmin_tracker_ids',{})
+        for day,values in readings.items():
+            self.import_values(store,day,values,tracker_ids)
+        store.set('garmin_tracker_ids',tracker_ids)
+        page_days = set(store.get('garmin_page_days',[]))
+        page_days.update(day for day,values in readings.items() if values)
+        store.set('garmin_page_days',sorted(page_days))
+
+    def refresh_now(self,store,now,page=None):
+        """Fetch today's readings on demand and synchronize the daily page."""
+        if not self.enabled:
+            return 'Garmin is not connected to this Budugu instance.'
+        day = now.date().isoformat()
+        try:
+            readings = self.fetch_daily(day,day)
+        except (RemoteError,ValueError) as exc:
+            log.warning('Manual Garmin refresh failed: %s',exc)
+            with store.db:
+                store.set('garmin_refresh_pending',True)
+            self.retry_after = time.monotonic()+1800
+            return 'Garmin could not be reached. Try /garmin again later.'
+        values = readings.get(day)
+        if not values:
+            return "Garmin has no readings for today yet. Sync your watch in Garmin Connect and try /garmin again."
+        with store.db:
+            self.import_readings(store,{day:values})
+            store.touch(day)
+            store.set('garmin_refresh_pending',False)
+        self.retry_after = 0
+        status = 'Readings saved to your tracker.'
+        if page:
+            status = 'Garmin refreshed. Notion synchronization is queued.'
+            try:
+                if page.uses_blocks(store):
+                    page.sync_day(store,day)
+                    status = 'Notion updated.'
+            except (RemoteError,ValueError) as exc:
+                log.warning('Manual Notion refresh delayed: %s',exc)
+        labels = {
+            'Garmin Steps':'Steps',
+            'Garmin Total Burn (kcal)':'Total burn (kcal)',
+            'Garmin Active Burn (kcal)':'Active (kcal)',
+            'Garmin Avg Stress':'Avg stress',
+            'Garmin Resting HR (bpm)':'Resting HR (bpm)',
+            STEP_GOAL:'Step goal',
+        }
+        lines = [f'Garmin · {now:%d %b, %H:%M} ({now.tzinfo})',
+                 *[f'{label}: {values[key]:,.0f}' for key,label in labels.items() if key in values],
+                 status]
+        return '\n'.join(lines)
+
     def tick(self, store, now):
         if not self.enabled or time.monotonic()<self.retry_after:
             return
@@ -132,14 +184,8 @@ class GarminSync:
         end = today if pending else yesterday
         try:
             readings = self.fetch_daily(start,end)
-            tracker_ids = store.get('garmin_tracker_ids',{})
             with store.db:
-                for day,values in readings.items():
-                    self.import_values(store,day,values,tracker_ids)
-                store.set('garmin_tracker_ids',tracker_ids)
-                page_days = set(store.get('garmin_page_days',[]))
-                page_days.update(day for day,values in readings.items() if values)
-                store.set('garmin_page_days',sorted(page_days))
+                self.import_readings(store,readings)
                 if nightly and readings.get(yesterday):
                     store.set('garmin_last_slot',slot)
                 store.set('garmin_refresh_pending',bool(pending and not readings.get(today)))
@@ -322,6 +368,18 @@ class GarminPageSync:
             for block_id in legacy_line:
                 notion.api('DELETE','/blocks/'+block_id)
 
+    def sync_day(self,store,day):
+        managed = self.notion.read_config(store).get('layout')=='page'
+        if managed:
+            self.managed_page.render(store,day)
+        else:
+            self.render(store,day)
+        with store.db:
+            remaining = store.get('garmin_page_days',[])
+            store.set('garmin_page_days',[value for value in remaining if value!=day])
+            if managed:
+                store.set('page_dirty_days',[value for value in store.get('page_dirty_days',[]) if value!=day])
+
     def tick(self,store):
         if time.monotonic()<self.retry_after:
             return
@@ -341,15 +399,7 @@ class GarminPageSync:
                       (set(store.get('page_dirty_days',[])) if managed else set()))
         for day in days:
             try:
-                if managed:
-                    self.managed_page.render(store,day)
-                else:
-                    self.render(store,day)
-                with store.db:
-                    remaining = store.get('garmin_page_days',[])
-                    store.set('garmin_page_days',[value for value in remaining if value!=day])
-                    if managed:
-                        store.set('page_dirty_days',[value for value in store.get('page_dirty_days',[]) if value!=day])
+                self.sync_day(store,day)
             except RemoteError as exc:
                 log.warning('Garmin Notion page update delayed: %s',exc)
                 self.retry_after = time.monotonic()+60
