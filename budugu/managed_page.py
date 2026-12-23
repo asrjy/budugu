@@ -4,13 +4,15 @@ from datetime import date
 
 from .clients import RemoteError
 from .notion_blocks import (
-    DAILY_HEADERS, NUTRITION_HEADERS, GARMIN_HEADERS, block_batch, cell_colors, daily_row,
-    daily_table_cells, heading_day, heading_week_end, numeric_amount, page_section_position,
+    DAILY_HEADERS, NUTRITION_HEADERS, NUTRITION_SUMMARY_HEADERS, GARMIN_HEADERS, SUMMARY_HEADERS,
+    extra_daily_values, block_batch, cell_colors, daily_row,
+    daily_table_cells, heading_day, heading_week_end, page_section_position,
     plain_text, protein_target, table_cells,
 )
 
 
-MEAL_HEADERS = ['Meal','Calories (kcal)','Protein (g)','Carbs (g)','Fat (g)']
+LEGACY_MEAL_HEADERS = ['Meal','Calories (kcal)','Protein (g)','Carbs (g)','Fat (g)']
+MEAL_HEADERS = [*LEGACY_MEAL_HEADERS,'Fiber (g)']
 NOTE_PREFIX = 'Activity and notes'
 
 
@@ -38,23 +40,17 @@ class ManagedPage:
     def desired_summary(self,store,day):
         totals = store.totals(day)
         nutrition = [f'{totals["kcal"]:g} kcal',*[f'{totals[key]:g} g' for key in ('protein','carbs','fat')]]
-        if not self.page.garmin.enabled:
-            return NUTRITION_HEADERS,nutrition
         values = dict(zip(NUTRITION_HEADERS,nutrition))
+        values.update(extra_daily_values(store,day))
+        if not self.page.garmin.enabled:
+            return NUTRITION_SUMMARY_HEADERS,daily_row(values,NUTRITION_SUMMARY_HEADERS)
         values.update({header:value for header,value in zip(GARMIN_HEADERS,self.page.values(store,day))
                        if value is not None})
         return DAILY_HEADERS,daily_row(values)
 
     def summary_cells(self,store,day,headers,row,existing):
         goal = protein_target(store)
-        if headers==DAILY_HEADERS:
-            return daily_table_cells(row,store.get('garmin_step_goal:'+day),goal,existing=existing)
-        cells = table_cells(row)
-        protein = numeric_amount(row[1],'g')
-        if goal is not None and protein is not None and protein>=goal:
-            for part in cells[1]:
-                part['annotations'] = {'color':'green_background'}
-        return cells
+        return daily_table_cells(row,store.get('garmin_step_goal:'+day),goal,existing=existing,headers=headers)
 
     def sync_rows(self,table,existing,desired):
         for index,(row_id,current,_) in enumerate(existing[:len(desired)]):
@@ -74,7 +70,8 @@ class ManagedPage:
         entries = store.entries(day)
         tracker_labels = {r['id']:r['label'] for r in store.trackers()}
         meals = [json.loads(r['body']) for r in entries if r['kind']=='meal']
-        meal_rows = [MEAL_HEADERS,*[[meal['name'],*[f'{meal[key]:g}' for key in ('kcal','protein','carbs','fat')]]
+        meal_rows = [MEAL_HEADERS,*[[meal['name'],*[f'{meal[key]:g}' if meal.get(key) is not None else ''
+                                                  for key in ('kcal','protein','carbs','fat','fiber')]]
                                   for meal in meals]]
         notes = []
         for row in entries:
@@ -94,15 +91,31 @@ class ManagedPage:
                 self.notion.api('PATCH','/blocks/'+note['id'],json={'paragraph':block_batch([{'type':'paragraph','text':text}])[0]['paragraph']})
         elif notes:
             self.append(toggle,[{'type':'paragraph','text':text}],{'type':'start'})
+        previous = None
+        current = None
         for child in children:
-            if child['type']=='table' and child['table']['table_width']==len(MEAL_HEADERS):
+            if child['type']=='table' and child['table']['table_width'] in (len(MEAL_HEADERS),len(LEGACY_MEAL_HEADERS)):
                 rows = self.page.table_rows(child['id'])
                 if rows and rows[0][1]==MEAL_HEADERS:
-                    if [row[1] for row in rows]!=meal_rows:
-                        self.sync_rows(child['id'],rows,meal_rows)
-                    return
-        if meals:
-            self.append(toggle,[{'type':'table','rows':meal_rows}])
+                    current = (child['id'],rows)
+                elif rows and rows[0][1]==LEGACY_MEAL_HEADERS:
+                    previous = child['id']
+        if current:
+            table,rows = current
+            if [row[1] for row in rows]!=meal_rows:
+                self.sync_rows(table,rows,meal_rows)
+        elif meals or previous:
+            result = self.append(toggle,[{'type':'table','rows':meal_rows}],
+                                 {'type':'after_block','after_block':{'id':previous}} if previous else None)
+            if previous:
+                table = next((b['id'] for b in result.get('results',[]) if b['type']=='table'),None)
+                if not table:
+                    raise RemoteError('Could not locate the updated meal table.')
+        if previous:
+            verified = self.page.table_rows(table)
+            if [row[1] for row in verified]!=meal_rows:
+                raise RemoteError('Could not verify the widened meal table.')
+            self.notion.api('DELETE','/blocks/'+previous)
 
     def render(self,store,day):
         headers,row = self.desired_summary(store,day)
@@ -118,11 +131,11 @@ class ManagedPage:
         summary = None
         previous = None
         for block in section:
-            if block['type']=='table' and block['table']['table_width'] in (len(DAILY_HEADERS),len(NUTRITION_HEADERS)):
+            if block['type']=='table' and block['table']['table_width'] in {len(h) for h in SUMMARY_HEADERS}:
                 rows = self.page.table_rows(block['id'])
                 if rows and rows[0][1]==headers:
                     summary = (block,rows)
-                elif rows and rows[0][1] in (DAILY_HEADERS,NUTRITION_HEADERS):
+                elif rows and rows[0][1] in SUMMARY_HEADERS:
                     previous = block
         if summary is None:
             self.append(self.notion.parent,[{'type':'table','rows':[headers,row]}],

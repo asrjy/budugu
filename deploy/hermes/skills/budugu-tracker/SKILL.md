@@ -9,7 +9,7 @@ Call `apply_action` with one action at a time. Report what the tool completed or
 
 | Operation | Action fields |
 | --- | --- |
-| Log or correct a meal | Use the typed `mcp_budugu_log_meal` tool. Provide `name`, `kcal`, `protein`, `carbs`, `fat`, and `day` in YYYY-MM-DD for a past-day meal. Use `entry_id` for an existing meal and `preview: true` for an estimate without writing. |
+| Log or correct a meal | Use the typed `mcp_budugu_log_meal` tool. Provide `name`, `kcal`, `protein`, `carbs`, `fat`, `fiber` in grams when available, and `day` in YYYY-MM-DD for a past-day meal. Use `entry_id` for an existing meal and `preview: true` for an estimate without writing. Update the fiber amount when correcting a meal's portion. |
 | Move an entry to another date | Use `mcp_budugu_move_entry` with the existing `entry_id` and target `day` in YYYY-MM-DD. Its ID and recorded data are preserved. |
 | Record a tracker value | `type: track`, `id` from settings, `value`. Use `Done` or `Skipped` for yes/no trackers. |
 | Add or edit a note | `type: note`, `value`. To edit use `type: update_note`, `entry_id`, `value`. |

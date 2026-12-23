@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from budugu.garmin import GarminSync, GarminPageSync, DAILY_HEADERS, LEGACY_DAILY_HEADERS
 from budugu.notion import rich_text
-from budugu.notion_blocks import table_cells, cell_colors
+from budugu.notion_blocks import table_cells, cell_colors, plain_text
 from budugu.store import Store
 
 
@@ -71,7 +71,7 @@ class GarminSyncTests(unittest.TestCase):
         sync.values = Mock(return_value=['200','1,500','0','25','50'])
         nutrition = ['389 kcal','24 g','43 g','15 g']
         previous = nutrition+['200','1,500','0','25','50']
-        desired = ['389 kcal','1,500','-1,111','24 g','43 g','15 g','200','0','25','50']
+        desired = ['389 kcal','1,500','-1,111','24 g','43 g','15 g','','200','0','25','50','']
         sync.table_rows = Mock(side_effect=[
             [('header',LEGACY_DAILY_HEADERS,table_cells(LEGACY_DAILY_HEADERS)),('values',previous,table_cells(previous))],
             [('new-header',DAILY_HEADERS,table_cells(DAILY_HEADERS)),('new-values',desired,table_cells(desired))],
@@ -93,8 +93,8 @@ class GarminSyncTests(unittest.TestCase):
         sync.render(store,'2026-12-20')
         self.assertEqual(notion.api.call_args.args,('PATCH','/blocks/new-values'))
         cells = notion.api.call_args.kwargs['json']['table_row']['cells']
-        self.assertEqual([cell[0]['text']['content'] for cell in cells],
-                         ['389 kcal','1,600','-1,211','24 g','43 g','15 g','400','10','25','50'])
+        self.assertEqual([plain_text(cell) for cell in cells],
+                         ['389 kcal','1,600','-1,211','24 g','43 g','15 g','','400','10','25','50',''])
 
     def test_page_render_applies_colors_even_when_values_have_not_changed(self):
         notion = Mock()
@@ -109,13 +109,13 @@ class GarminSyncTests(unittest.TestCase):
         store.db.execute('INSERT INTO memory(key,value) VALUES (?,?)',('protein target','100 g'))
         sync = GarminPageSync(notion,Mock())
         sync.values = Mock(return_value=['7,000','2,500','220','25','50'])
-        row = ['2300 kcal','2,500','-200','100 g','200 g','60 g','7,000','220','25','50']
+        row = ['2300 kcal','2,500','-200','100 g','200 g','60 g','','7,000','220','25','50','']
         sync.table_rows = Mock(return_value=[('header',DAILY_HEADERS,table_cells(DAILY_HEADERS)),
                                             ('data',row,table_cells(row))])
         sync.render(store,'2026-12-20')
         colors = cell_colors(notion.api.call_args.kwargs['json']['table_row']['cells'])
-        self.assertEqual([colors[i][0] for i in (2,3,6)],['green_background']*3)
-        self.assertTrue(all(colors[i]==['default'] for i in (0,1,4,5,7,8,9)))
+        self.assertEqual([colors[i][0] for i in (2,3,7)],['green_background']*3)
+        self.assertTrue(all(colors[i]==['default'] for i in (0,1,4,5,8,9,10)))
 
     def test_new_day_is_prepended_without_recreating_existing_blocks(self):
         notion = Mock()

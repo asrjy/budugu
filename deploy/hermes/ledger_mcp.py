@@ -56,8 +56,8 @@ def apply_action(action: dict) -> dict:
 def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
              day: str = '', entry_id: int | None = None, assumption: str = '',
              price_inr: float | None = None, price_estimated: bool | None = None,
-             preview: bool = False) -> dict:
-    """Log or correct a meal with calories, grams of macros, and optional price in INR.
+             preview: bool = False, fiber: float | None = None) -> dict:
+    """Log or correct a meal with calories, grams of macros, dietary fiber, and optional price in INR.
 
     Use day=YYYY-MM-DD for a meal eaten on a previous or future date. Omit day
     for today or to preserve an existing meal's date when editing through entry_id.
@@ -66,7 +66,7 @@ def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
     """
     action = {'type':'meal','name':name,'kcal':kcal,'protein':protein,'carbs':carbs,
               'fat':fat,'assumption':assumption,'preview':preview}
-    for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated)]:
+    for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),('fiber',fiber)]:
         if value is not None:
             action[key] = value
     if day:
@@ -294,7 +294,7 @@ def calculate_portions(items: list[dict]) -> dict:
     """Scale and add source nutrition values for a meal. This tool performs arithmetic only.
 
     Each item has food, amount, reference_amount, unit (g, ml, serving, or piece),
-    kcal, protein, carbs, and fat. Nutrients are the values at reference_amount.
+    kcal, protein, carbs, fat, and optional fiber in grams. Nutrients are the values at reference_amount.
     Use the same unit for both amounts and obtain reference values from actual labels
     or sources before calling. This tool does not log a meal.
     """

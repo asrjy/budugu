@@ -80,6 +80,10 @@ class Store:
                 pending = self.get('page_dirty_days',[])
                 if day not in pending:
                     self.set('page_dirty_days',sorted([*pending,day]))
+            elif self.get('garmin_first_day'):
+                pending = self.get('garmin_page_days',[])
+                if day not in pending:
+                    self.set('garmin_page_days',sorted([*pending,day]))
 
     def touch_week(self,day):
         week = week_end_for_day(date.fromisoformat(day)).isoformat()
@@ -115,7 +119,10 @@ class Store:
 
     def totals(self, day):
         meals = [json.loads(row['body']) for row in self.entries(day) if row['kind']=='meal']
-        return {key: round(sum(meal[key] for meal in meals), 1) for key in ('kcal','protein','carbs','fat')}
+        totals = {key: round(sum(meal[key] for meal in meals), 1) for key in ('kcal','protein','carbs','fat')}
+        if meals and all(meal.get('fiber') is not None for meal in meals):
+            totals['fiber'] = round(sum(meal['fiber'] for meal in meals),1)
+        return totals
 
     def fill_missing(self, day, missing):
         observed = {row['tracker_id'] for row in self.entries(day) if row['kind']=='track'}

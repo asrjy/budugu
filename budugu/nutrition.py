@@ -55,6 +55,9 @@ def usda_reference(item):
                 break
         if field not in values:
             return None
+    fiber = nutrients.get((1079,'G'))
+    if type(fiber) in (int,float) and math.isfinite(fiber) and fiber>=0:
+        values['fiber'] = fiber
     return {'food':description,'reference_amount':100,'unit':'g',**values,
             'source':f'https://fdc.nal.usda.gov/food-details/{food_id}/nutrients',
             'dataset':item['dataType']}
@@ -71,6 +74,8 @@ def calculate_portions(items):
     if not isinstance(items,list) or not 1<=len(items)<=20:
         raise ValueError('Provide one to twenty ingredients or products.')
     totals = dict.fromkeys(NUTRIENTS,0.0)
+    fiber_total = 0.0
+    fiber_complete = True
     portions = []
     for item in items:
         if not isinstance(item,dict):
@@ -85,12 +90,23 @@ def calculate_portions(items):
             raise ValueError('A reference amount must be greater than zero.')
         scale = amount/reference
         values = {key:number(item,key)*scale for key in NUTRIENTS}
+        if item.get('fiber') is not None:
+            values['fiber'] = number(item,'fiber')*scale
+            fiber_total += values['fiber']
+        else:
+            fiber_complete = False
         if not all(math.isfinite(value) for value in values.values()):
             raise ValueError('An ingredient total is outside the supported range.')
         for key,value in values.items():
+            if key=='fiber':
+                continue
             totals[key] += value
         portions.append({'food':food.strip()[:120],'amount':amount,'unit':unit,
                          **{key:round(value,2) for key,value in values.items()}})
     if not all(math.isfinite(value) for value in totals.values()):
         raise ValueError('A meal total is outside the supported range.')
+    if fiber_complete:
+        if not math.isfinite(fiber_total):
+            raise ValueError('A meal total is outside the supported range.')
+        totals['fiber'] = fiber_total
     return {'portions':portions,'totals':{key:round(value,2) for key,value in totals.items()}}

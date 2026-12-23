@@ -30,6 +30,13 @@ class NutritionTests(unittest.TestCase):
         self.assertEqual(calculate_portions([sample]*3)['totals'],
                          {'kcal':3.0,'protein':0.01,'carbs':0.06,'fat':0.0})
 
+    def test_fiber_is_optional_and_summed_only_when_all_sources_have_it(self):
+        item = {'food':'sample','reference_amount':100,'amount':50,'unit':'g',
+                'kcal':70,'protein':2,'carbs':14,'fat':1,'fiber':4}
+        self.assertEqual(calculate_portions([item,item])['totals']['fiber'],4)
+        unknown = {key:value for key,value in item.items() if key!='fiber'}
+        self.assertNotIn('fiber',calculate_portions([item,unknown])['totals'])
+
     def test_rejects_unknown_or_invalid_portion(self):
         with self.assertRaises(ValueError):
             calculate_portions([{'food':'rice','unit':'g','amount':float('inf')}])

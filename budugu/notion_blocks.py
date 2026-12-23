@@ -1,4 +1,5 @@
 """Operations on content blocks within the configured Budugu page."""
+import json
 import re
 from datetime import date, datetime
 from decimal import Decimal
@@ -19,8 +20,15 @@ LEGACY_NUTRITION_HEADERS = ['Calories',*NUTRITION_HEADERS[1:]]
 LEGACY_DAILY_HEADERS = LEGACY_NUTRITION_HEADERS+GARMIN_HEADERS
 OFFSET_HEADER = 'Offset (kcal)'
 WEEKLY_SUMMARY_PREFIX = 'Weekly summary · '
-DAILY_HEADERS = [NUTRITION_HEADERS[0],GARMIN_HEADERS[1],OFFSET_HEADER,
-                 *NUTRITION_HEADERS[1:],GARMIN_HEADERS[0],*GARMIN_HEADERS[2:]]
+PREVIOUS_DAILY_HEADERS = [NUTRITION_HEADERS[0],GARMIN_HEADERS[1],OFFSET_HEADER,
+                          *NUTRITION_HEADERS[1:],GARMIN_HEADERS[0],*GARMIN_HEADERS[2:]]
+FIBER_HEADER = 'Fiber (g)'
+MOBILITY_HEADER = 'Mobility'
+NUTRITION_SUMMARY_HEADERS = [*NUTRITION_HEADERS,FIBER_HEADER,MOBILITY_HEADER]
+DAILY_HEADERS = [*PREVIOUS_DAILY_HEADERS[:6],FIBER_HEADER,*PREVIOUS_DAILY_HEADERS[6:],MOBILITY_HEADER]
+SUMMARY_HEADERS = (LEGACY_NUTRITION_HEADERS,LEGACY_DAILY_HEADERS,NUTRITION_HEADERS,
+                   PREVIOUS_DAILY_HEADERS,NUTRITION_SUMMARY_HEADERS,DAILY_HEADERS)
+SUMMARY_HEADERS_BY_WIDTH = {len(headers):headers for headers in SUMMARY_HEADERS}
 
 
 def daily_cells_by_header(headers,cells):
@@ -45,14 +53,25 @@ def protein_target(store):
     return target if target is not None and target>0 else None
 
 
-def daily_row(values):
+def daily_row(values,headers=DAILY_HEADERS):
     intake = numeric_amount(values.get(NUTRITION_HEADERS[0]),'kcal')
     burn = numeric_amount(values.get(GARMIN_HEADERS[1]),'kcal')
     offset = ''
     if intake is not None and burn is not None:
         difference = intake-burn
         offset = format(difference.normalize(),'+,f') if difference else '0'
-    return [offset if header==OFFSET_HEADER else values.get(header,'') for header in DAILY_HEADERS]
+    return [offset if header==OFFSET_HEADER else values.get(NUTRITION_HEADERS[0] if header=='Calories' else header,'')
+            for header in headers]
+
+
+def extra_daily_values(store,day):
+    totals = store.totals(day)
+    fiber = f'{totals["fiber"]:g} g' if 'fiber' in totals else ''
+    mobility = store.db.execute('''SELECT entries.body FROM entries JOIN trackers
+        ON trackers.id=entries.tracker_id WHERE entries.day=? AND trackers.label=?
+        AND trackers.kind='yes/no' ''',(day,'Mobility')).fetchone()
+    status = {'Done':'Y','Skipped':'N'}.get(json.loads(mobility['body']),'') if mobility else ''
+    return {FIBER_HEADER:fiber,MOBILITY_HEADER:status}
 
 
 def scoped_block(notion, target):
@@ -98,7 +117,7 @@ def table_cells(cells):
     return [text_value(value) for value in cells]
 
 
-def daily_table_cells(row,step_goal=None,protein_goal=None,existing=None,preserve_unknown=False):
+def daily_table_cells(row,step_goal=None,protein_goal=None,existing=None,preserve_unknown=False,headers=None):
     """Apply subtle highlights to the three managed data cells."""
     cells = table_cells(row)
     if existing and len(existing)==len(cells):
@@ -108,12 +127,15 @@ def daily_table_cells(row,step_goal=None,protein_goal=None,existing=None,preserv
                             for part in previous]
             elif len(previous)==1 and cells[i] and previous[0].get('annotations'):
                 cells[i][0]['annotations'] = dict(previous[0]['annotations'])
-    values = daily_cells_by_header(DAILY_HEADERS,row)
+    headers = headers or SUMMARY_HEADERS_BY_WIDTH[len(row)]
+    values = daily_cells_by_header(headers,row)
     offset = numeric_amount(values.get(OFFSET_HEADER),'kcal')
     colors = {OFFSET_HEADER: 'green_background' if offset is not None and offset<0
               else 'red_background' if offset is not None and offset>0 else 'default'}
     for header,goal,unit in ((GARMIN_HEADERS[0],step_goal,''),(NUTRITION_HEADERS[1],protein_goal,'g')):
-        index = DAILY_HEADERS.index(header)
+        if header not in headers:
+            continue
+        index = headers.index(header)
         if (goal is None and preserve_unknown and existing and len(existing)==len(row)
             and plain_text(existing[index])==row[index]):
             continue
@@ -121,7 +143,9 @@ def daily_table_cells(row,step_goal=None,protein_goal=None,existing=None,preserv
         colors[header] = ('green_background' if actual is not None and goal is not None
                           and actual>=goal else 'default')
     for header,color in colors.items():
-        for part in cells[DAILY_HEADERS.index(header)]:
+        if header not in headers:
+            continue
+        for part in cells[headers.index(header)]:
             if color!='default' or part.get('annotations',{}).get('color','default')!='default':
                 part['annotations'] = {**part.get('annotations',{}),'color':color}
     return cells
@@ -136,10 +160,11 @@ def highlight_daily_tables(blocks,step_goal=None,protein_goal=None):
         if block['type']!='table':
             continue
         rows = block['table']['children']
-        if len(rows)==2 and [plain_text(cell) for cell in rows[0]['table_row']['cells']]==DAILY_HEADERS:
+        headers = [plain_text(cell) for cell in rows[0]['table_row']['cells']]
+        if len(rows)==2 and headers in SUMMARY_HEADERS:
             row = rows[1]['table_row']
             row['cells'] = daily_table_cells([plain_text(cell) for cell in row['cells']],
-                                            step_goal,protein_goal)
+                                            step_goal,protein_goal,headers=headers)
 
 
 def block_payload(block, nested=False):
@@ -162,12 +187,12 @@ def block_payload(block, nested=False):
         rows = block.get('rows')
         if not isinstance(rows,list) or not 1<=len(rows)<=100:
             raise ValueError('Provide 1–100 table rows, including a header row if needed.')
-        daily = len(rows)==2 and rows[0]==DAILY_HEADERS and isinstance(rows[1],list) and len(rows[1])==len(DAILY_HEADERS)
+        daily = len(rows)==2 and rows[0] in SUMMARY_HEADERS and isinstance(rows[1],list) and len(rows[1])==len(rows[0])
         if daily:
-            rows = [rows[0],daily_row(daily_cells_by_header(DAILY_HEADERS,rows[1]))]
+            rows = [rows[0],daily_row(daily_cells_by_header(rows[0],rows[1]),rows[0])]
         cells = [table_cells(row) for row in rows]
         if daily:
-            cells[1] = daily_table_cells(rows[1])
+            cells[1] = daily_table_cells(rows[1],headers=rows[0])
         width = len(cells[0])
         if any(len(row)!=width for row in cells):
             raise ValueError('All table rows must have the same number of cells.')
@@ -307,23 +332,21 @@ def page_blocks(notion, request, store=None):
             cells = request['cells']
             current = block.get('table_row',{}).get('cells',[])
             daily = False
-            # The daily row accepts the four nutrition values, the old nine-cell
-            # layout, or the current full row. Always recalculate its offset.
-            if isinstance(cells,list) and len(cells) in (len(NUTRITION_HEADERS),len(LEGACY_DAILY_HEADERS),len(DAILY_HEADERS)) and len(current)==len(DAILY_HEADERS):
+            # Accept existing nutrition-only and historical summary payloads.
+            if isinstance(cells,list) and len(cells) in SUMMARY_HEADERS_BY_WIDTH and len(current) in SUMMARY_HEADERS_BY_WIDTH:
                 parent = block['parent'].get('block_id')
                 if parent:
                     rows = notion.api('GET','/blocks/'+parent+'/children',params={'page_size':1})['results']
-                    if (rows and rows[0]['type']=='table_row' and rows[0]['id']!=id
-                        and [plain_text(cell) for cell in rows[0]['table_row']['cells']]==DAILY_HEADERS):
-                        values = daily_cells_by_header(DAILY_HEADERS,[plain_text(cell) for cell in current])
-                        headers = {len(NUTRITION_HEADERS):NUTRITION_HEADERS,
-                                   len(LEGACY_DAILY_HEADERS):LEGACY_DAILY_HEADERS,
-                                   len(DAILY_HEADERS):DAILY_HEADERS}[len(cells)]
-                        values.update(daily_cells_by_header(headers,cells))
-                        cells = daily_row(values)
-                        daily = True
+                    if rows and rows[0]['type']=='table_row' and rows[0]['id']!=id:
+                        headers = [plain_text(cell) for cell in rows[0]['table_row']['cells']]
+                        if headers in SUMMARY_HEADERS:
+                            values = daily_cells_by_header(headers,[plain_text(cell) for cell in current])
+                            incoming = headers if len(cells)==len(headers) else SUMMARY_HEADERS_BY_WIDTH[len(cells)]
+                            values.update(daily_cells_by_header(incoming,cells))
+                            cells = daily_row(values,headers)
+                            daily = True
             value = {'cells':daily_table_cells(cells,protein_goal=protein_target(store),
-                                               existing=current,preserve_unknown=True)
+                                               existing=current,preserve_unknown=True,headers=headers)
                      if daily else table_cells(cells)}
         elif kind=='table' and type(request.get('header')) is bool:
             value = {'has_column_header':request['header']}

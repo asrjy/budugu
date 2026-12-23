@@ -13,7 +13,7 @@ from budugu.clients import OpenRouter, BudgetExceeded
 from budugu.config import local_zone
 from budugu.managed_page import ManagedPage, MEAL_HEADERS
 from budugu.notion import rich_text
-from budugu.notion_blocks import NUTRITION_HEADERS, table_cells, plain_text
+from budugu.notion_blocks import NUTRITION_SUMMARY_HEADERS, table_cells, plain_text
 from budugu.store import Store
 from budugu.weekly import weekly_rows
 
@@ -73,29 +73,31 @@ class ManagedPageTests(unittest.TestCase):
         self.addCleanup(store.db.close)
         day = '2026-12-20'
         store.set('notion_tracker',{'layout':'page'})
-        store.add(day,'meal',{'name':'Breakfast','kcal':420,'protein':28,'carbs':43,'fat':15})
+        store.add(day,'meal',{'name':'Breakfast','kcal':420,'protein':28,'carbs':43,'fat':15,'fiber':7})
         store.add(day,'note','Woke at 08:15')
+        store.db.execute("INSERT INTO trackers (id,label,kind,position) VALUES (99,'Mobility','yes/no',2)")
+        store.set_tracker(day,99,'Done')
         self.assertEqual(store.get('page_dirty_days'),[day])
 
         page = Mock()
         page.garmin.enabled = False
         page.notion.parent = 'parent'
         heading = {'type':'heading_2','id':'heading','heading_2':{'rich_text':rich_text('Sun, 20 Dec 2026')}}
-        table = {'type':'table','id':'summary','table':{'table_width':4}}
+        table = {'type':'table','id':'summary','table':{'table_width':6}}
         notes = {'type':'toggle','id':'notes','toggle':{'rich_text':rich_text('Notes')}}
         page.notion.paginate.side_effect = [[],[heading,table,notes],[]]
-        row = ['420 kcal','28 g','43 g','15 g']
-        page.table_rows.return_value = [('header',NUTRITION_HEADERS,table_cells(NUTRITION_HEADERS)),
+        row = ['420 kcal','28 g','43 g','15 g','7 g','Y']
+        page.table_rows.return_value = [('header',NUTRITION_SUMMARY_HEADERS,table_cells(NUTRITION_SUMMARY_HEADERS)),
                                         ('data',row,table_cells(row))]
         ManagedPage(page).render(store,day)
         calls = page.notion.api.call_args_list
         created = calls[0].kwargs['json']['children']
-        self.assertEqual(created[1]['table']['table_width'],4)
+        self.assertEqual(created[1]['table']['table_width'],6)
         self.assertEqual([plain_text(cell) for cell in created[1]['table']['children'][1]['table_row']['cells']],row)
         meal_table = calls[-1].kwargs['json']['children'][0]['table']
         self.assertEqual([plain_text(cell) for cell in meal_table['children'][0]['table_row']['cells']],MEAL_HEADERS)
         self.assertEqual([plain_text(cell) for cell in meal_table['children'][1]['table_row']['cells']],
-                         ['Breakfast','420','28','43','15'])
+                         ['Breakfast','420','28','43','15','7'])
         page.values.assert_not_called()
 
     def test_weekly_rows_without_device(self):

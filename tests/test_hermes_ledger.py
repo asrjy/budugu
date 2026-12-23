@@ -5,6 +5,7 @@ from budugu.app import Assistant, ZONE
 from budugu.ledger import dispatch
 from budugu.sheets import month_rows
 from budugu.store import Store
+from budugu.notion_blocks import extra_daily_values
 
 
 NOW = datetime(2026,12,16,20,tzinfo=ZONE)
@@ -44,6 +45,22 @@ class HermesLedgerTests(unittest.TestCase):
         self.assertIn('Logged meal',messages[0]['body'])
         rows = list(self.store.db.execute('SELECT body FROM outbox'))
         self.assertEqual([row['body'] for row in rows],['Previously queued reminder'])
+
+    def test_fiber_and_mobility_summary_tracks_corrections_and_missing_data(self):
+        self.store.db.execute("INSERT INTO trackers (id,label,kind,position) VALUES (99,'Mobility','yes/no',2)")
+        self.apply(**MEAL,fiber=7.5)
+        entry = self.store.entries(DAY)[0]['id']
+        self.assertEqual(extra_daily_values(self.store,DAY),{'Fiber (g)':'7.5 g','Mobility':''})
+        self.apply(**MEAL,entry_id=entry)
+        self.assertEqual(self.store.totals(DAY)['fiber'],7.5)
+        self.apply(type='track',day=DAY,id=99,value='Done')
+        self.assertEqual(extra_daily_values(self.store,DAY)['Mobility'],'Y')
+        self.apply(type='track',day=DAY,id=99,value='Skipped')
+        self.assertEqual(extra_daily_values(self.store,DAY)['Mobility'],'N')
+        self.apply(**MEAL)
+        self.assertEqual(extra_daily_values(self.store,DAY)['Fiber (g)'],'')
+        with self.assertRaises(ValueError):
+            self.apply(**MEAL,fiber=-1)
 
     def test_existing_tracker_state_is_visible_through_bridge(self):
         self.apply(type='memory',key='protein target',value='120 g')

@@ -489,9 +489,10 @@ def daily_values(store, day, trackers):
     key = day.isoformat()
     rows = store.entries(key)
     meals = [json.loads(row['body']) for row in rows if row['kind']=='meal']
+    totals = store.totals(key)
     prices = [meal['price_inr'] for meal in meals if meal.get('price_inr') is not None]
     values = {'title':day.strftime('%a, %d %b %Y'),'key':key,'date':key,
-              **(store.totals(key) if meals else dict.fromkeys(METRICS)),
+              **({metric:totals[metric] for metric in METRICS} if meals else dict.fromkeys(METRICS)),
               'meal_count':len(meals),'price':round(sum(prices),2) if prices else None,
               'unknown_price':len(meals)-len(prices),'estimated_price':sum(bool(meal.get('price_estimated')) for meal in meals),
               'details':'\n'.join(json.loads(row['body']) for row in rows if row['kind']=='note')}

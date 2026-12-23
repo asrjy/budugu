@@ -49,13 +49,13 @@ class WeeklySummaryTests(unittest.TestCase):
             {'type':'heading_2','id':'sun','heading_2':{'rich_text':rich_text('Sun, 20 Dec 2026')}},
             {'type':'toggle','id':'sunday-notes'},
             {'type':'heading_2','id':'sat','heading_2':{'rich_text':rich_text('Sat, 19 Dec 2026')}},
-            {'type':'table','id':'daily','table':{'table_width':10}},
+            {'type':'table','id':'daily','table':{'table_width':12}},
             {'type':'toggle','id':'notes'},
             {'type':'heading_2','id':'older','heading_2':{'rich_text':rich_text('Sat, 12 Dec 2026')}},
         ]
         page = Mock()
         page.heading_day.side_effect = GarminPageSync.heading_day
-        row = ['2100 kcal','2500','-400','100 g','250 g','40 g','7,000','200','20','49']
+        row = ['2100 kcal','2500','-400','100 g','250 g','40 g','20 g','7,000','200','20','49','Y']
         page.table_rows.return_value = [('header',DAILY_HEADERS,table_cells(DAILY_HEADERS)),
                                         ('data',row,table_cells(row))]
         garmin = Mock()

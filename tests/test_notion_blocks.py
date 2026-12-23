@@ -70,9 +70,9 @@ class NotionBlockTests(unittest.TestCase):
 
     def test_old_nutrition_update_keeps_garmin_columns_in_daily_summary(self):
         notion = SimpleNamespace(parent=ROOT,api=Mock())
-        original = ['500 kcal','2,000','-1,500','20 g','50 g','25 g','5,000','150','24','50']
+        original = ['500 kcal','2,000','-1,500','20 g','50 g','25 g','12 g','5,000','150','24','50','Y']
         updated = ['800 kcal','30 g','70 g','35 g']
-        expected = ['800 kcal','2,000','-1,200','30 g','70 g','35 g','5,000','150','24','50']
+        expected = ['800 kcal','2,000','-1,200','30 g','70 g','35 g','12 g','5,000','150','24','50','Y']
         notion.api.side_effect = [
             {'id':ROW,'type':'table_row','parent':{'type':'block_id','block_id':TABLE},
              'table_row':{'cells':table_cells(original)}},

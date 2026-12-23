@@ -13,6 +13,7 @@ from .notion_blocks import (
     block_batch, plain_text, daily_table_cells, cell_colors, daily_cells_by_header, daily_row, protein_target,
     highlight_daily_tables, heading_day, page_section_position,
     NUTRITION_HEADERS, GARMIN_HEADERS, DAILY_HEADERS, LEGACY_NUTRITION_HEADERS, LEGACY_DAILY_HEADERS,
+    SUMMARY_HEADERS, extra_daily_values,
 )
 
 
@@ -196,13 +197,13 @@ class GarminPageSync:
         version = store.get('garmin_table_layout')
         target = protein_target(store)
         target_value = format(target,'f') if target is not None else None
-        if version==4 and store.get('garmin_highlight_protein_goal')==target_value:
+        if version==5 and store.get('garmin_highlight_protein_goal')==target_value:
             return
         path = '/blocks/'+self.notion.parent+'/children'
         days = sorted({day for block in self.notion.paginate('GET',path)
                        if (day := self.heading_day(block))})
         tracker_ids = store.get('garmin_tracker_ids',{})
-        if days and version not in (3,4) and self.garmin.enabled:
+        if days and version not in (3,4,5) and self.garmin.enabled:
             start = date.fromisoformat(days[0])
             last = date.fromisoformat(days[-1])
             day_set = set(days)
@@ -221,7 +222,7 @@ class GarminPageSync:
             for day in days:
                 store.touch_week(day)
             store.set('garmin_page_days',sorted(set(days)|set(store.get('garmin_page_days',[]))))
-            store.set('garmin_table_layout',4)
+            store.set('garmin_table_layout',5)
             store.set('garmin_highlight_protein_goal',target_value)
             # The ordinary daily import will refresh today again after the migration.
             store.set('garmin_refresh_pending',True)
@@ -253,6 +254,7 @@ class GarminPageSync:
         if start is None:
             title = date.fromisoformat(day).strftime('%a, %d %b %Y')
             cells.update({header:value for header,value in zip(GARMIN_HEADERS,values) if value is not None})
+            cells.update(extra_daily_values(store,day))
             row = daily_row(cells)
             children = [
                 {'type':'heading_2','text':title},
@@ -274,7 +276,7 @@ class GarminPageSync:
             if block['type']!='table':
                 continue
             rows = self.table_rows(block['id'])
-            if not rows or rows[0][1] not in (LEGACY_NUTRITION_HEADERS,LEGACY_DAILY_HEADERS,DAILY_HEADERS):
+            if not rows or rows[0][1] not in SUMMARY_HEADERS:
                 continue
             if len(rows)!=2 or len(rows[1][1])!=len(rows[0][1]):
                 raise RemoteError(f'The daily table for {day} does not have one complete data row.')
@@ -287,11 +289,12 @@ class GarminPageSync:
                 if current:
                     raise RemoteError(f'Multiple daily summary tables found for {day}.')
                 current = table
-        if current:
-            cells.update(daily_cells_by_header(current[2],current[1][1]))
         if legacy:
             cells.update(daily_cells_by_header(legacy[2],legacy[1][1]))
+        if current:
+            cells.update(daily_cells_by_header(current[2],current[1][1]))
         cells.update({header:value for header,value in zip(GARMIN_HEADERS,values) if value is not None})
+        cells.update(extra_daily_values(store,day))
         row = daily_row(cells)
         if current is None:
             anchor = legacy[0] if legacy else blocks[start]['id']

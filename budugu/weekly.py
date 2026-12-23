@@ -9,7 +9,7 @@ from .config import local_zone
 from .clients import RemoteError
 from .integrations import CONNECTIONS
 from .notion_blocks import (
-    DAILY_HEADERS, NUTRITION_HEADERS, WEEKLY_SUMMARY_PREFIX, block_batch, daily_cells_by_header, numeric_amount, plain_text,
+    SUMMARY_HEADERS, WEEKLY_SUMMARY_PREFIX, block_batch, daily_cells_by_header, numeric_amount, plain_text,
     protein_target, table_cells, page_section_position, heading_week_end, cell_colors,
 )
 from .store import week_end_for_day
@@ -228,10 +228,10 @@ class WeeklySummarySync:
                 continue
             stop = next((i for i,_ in headings if i>index),len(blocks))
             for block in blocks[index+1:stop]:
-                if block['type']!='table' or block.get('table',{}).get('table_width') not in (len(DAILY_HEADERS),len(NUTRITION_HEADERS)):
+                if block['type']!='table' or block.get('table',{}).get('table_width') not in {len(h) for h in SUMMARY_HEADERS}:
                     continue
                 rows = self.page.table_rows(block['id'])
-                if len(rows)==2 and rows[0][1] in (DAILY_HEADERS,NUTRITION_HEADERS):
+                if len(rows)==2 and rows[0][1] in SUMMARY_HEADERS:
                     daily[day] = daily_cells_by_header(rows[0][1],rows[1][1])
                     row_ids[rows[1][0]] = day
                     break

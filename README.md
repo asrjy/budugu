@@ -111,7 +111,7 @@ NOTION_PARENT_PAGE=
 BUDUGU_NOTION_LAYOUT=page
 ```
 
-Use the [Notion authorization guide](https://developers.notion.com/docs/authorization) for the workspace-specific steps. A fresh managed page creates date headings in newest-first order, one daily summary table, and a Notes toggle with meal-level details and activity. With Garmin, the daily table adds total burn, offset, steps, active calories, stress and resting heart rate. Protein and available step-goal highlights use the recorded targets. Without Garmin, meal calories and the three macros are shown.
+Use the [Notion authorization guide](https://developers.notion.com/docs/authorization) for the workspace-specific steps. A fresh managed page creates date headings in newest-first order, one daily summary table, and a Notes toggle with meal-level details and activity. With Garmin, the daily table adds total burn, offset, steps, active calories, stress and resting heart rate. Protein and available step-goal highlights use the recorded targets. Every daily page also includes dietary fiber in grams and Mobility (Y/N when recorded). Fiber totals use the meal fiber amounts; a day with missing meal fiber data has a blank total. Without Garmin, the summary shows calories, the three macros, fiber and mobility.
 
 Completed weeks have a target/value table between the following Sunday and the preceding Saturday, with workouts and nutrition-goal counts. Garmin contributes energy-balance and health-goal metrics when available. Active rest shows a placeholder until you provide a rule. Customize targets through chat.
 
