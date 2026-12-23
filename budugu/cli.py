@@ -81,13 +81,17 @@ def configure_profile(state,owner,python):
     home = profile_directory(state)
     runtime = home/'runtime'
     workspace = home/'workspace'
-    for directory in (home,runtime,workspace,home/'skills'):
+    for directory in (home,runtime,workspace,home/'skills',home/'scripts'):
         directory.mkdir(mode=0o700,parents=True,exist_ok=True)
     source = asset_directory()
     for name in ('gateway.py','ledger_mcp.py'):
         shutil.copyfile(source/name,runtime/name)
     if not (home/'SOUL.md').exists():
         shutil.copyfile(source/'SOUL.md',home/'SOUL.md')
+    report = home/'scripts'/'daily_token_report.py'
+    if not report.exists():
+        shutil.copyfile(source/'scripts'/'daily_token_report.py',report)
+        report.chmod(0o700)
     for skill in (source/'skills').glob('*/SKILL.md'):
         target = home/'skills'/skill.parent.name/'SKILL.md'
         if not target.exists():

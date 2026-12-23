@@ -32,7 +32,8 @@ INPUTS = (HERMES_UNIT, WORKER_UNIT, WORKER_OVERRIDE, BRIDGE, CLIENTS, APP, MCP, 
           Path('budugu/__main__.py'), Path('budugu/sheets.py'), Path('budugu/store.py'),
           Path('budugu/ledger.py'), Path('budugu/audio.py'), Path('deploy/hermes/gateway.py'),
           Path('budugu/cli.py'), Path('budugu/config.py'), Path('budugu/managed_page.py'),
-          Path('budugu/garmin.py'), Path('budugu/weekly.py'), Path('.env.example'))
+          Path('budugu/garmin.py'), Path('budugu/weekly.py'), Path('budugu/spend.py'),
+          Path('deploy/hermes/scripts/daily_token_report.py'), Path('.env.example'))
 
 
 def syntax(path):
@@ -141,7 +142,7 @@ flowchart LR
 | --- | --- | --- |
 | Hermes gateway | Only Telegram poller in Hermes mode. Uses the paired owner, runs tools, and saves sessions and learned skills under the instance Hermes profile (`BUDUGU_HERMES_HOME`). | [Service]({HERMES_UNIT}), [profile setup]({PROFILE}) |
 | Tracker tools | Exposes {', '.join(f'`{name}`' for name in tools)} to Hermes. | [MCP server]({MCP}), [tracker actions](budugu/ledger.py) |
-| Loopback bridge | Authenticates tracker and model requests. Adds the live local clock to inference and web search, routes them to OpenRouter, and records charges in SQLite. | [Bridge]({BRIDGE}), [budget logic]({CLIENTS}) |
+| Loopback bridge | Authenticates tracker and model requests. Adds the live local clock to inference and web search, routes them to OpenRouter, reads actual key-level USD usage, and records charges in SQLite. | [Bridge]({BRIDGE}), [budget logic]({CLIENTS}), [provider spend](budugu/spend.py) |
 | Voice transcription | Converts Telegram voice notes to text via `{transcription_model}` on OpenRouter, using the shared AI budget. | [Audio uploads](budugu/audio.py), [transcription and budget]({CLIENTS}) |
 | Nutrition tools | Retrieves USDA reference values and calculates meal totals from source data. | [Nutrition]({NUTRITION}), [Hermes skill](deploy/hermes/skills/source-nutrition/SKILL.md) |
 | Budugu worker | Applies tracker actions, sends reminders and check-ins, and retries tracker sync. Its state lives under `BUDUGU_STATE_DIR`. A local-only instance needs no tracker credential. | [Worker loop](budugu/__main__.py), [worker override]({WORKER_OVERRIDE}) |

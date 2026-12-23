@@ -16,6 +16,7 @@ from .clients import BudgetExceeded, OpenRouter, RemoteError, messages_with_curr
 from .integrations import Connections
 from .ledger import dispatch
 from .nutrition import calculate_portions, lookup_food_nutrition
+from .spend import openrouter_key_usage
 
 
 log = logging.getLogger('budugu.bridge')
@@ -83,6 +84,11 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path=='/v1/models':
             self.send_json(200,{'object':'list','data':[{'id':OpenRouter.MODEL,'object':'model','owned_by':'openai'}]})
+        elif self.path=='/v1/key':
+            try:
+                self.send_json(200,{'data':openrouter_key_usage(self.server.api_key)})
+            except RemoteError as exc:
+                self.send_json(502,{'error':{'message':str(exc)}})
         else:
             self.send_json(404,{'error':{'message':'Unknown endpoint.'}})
 
@@ -142,6 +148,12 @@ class Handler(BaseHTTPRequestHandler):
             budget.db.close()
 
     def ledger(self,body):
+        if body.get('method')=='get_openrouter_usage':
+            try:
+                self.send_json(200,{'data':openrouter_key_usage(self.server.api_key)})
+            except RemoteError as exc:
+                self.send_json(200,{'error':str(exc)})
+            return
         if body.get('method')=='search_web':
             budget = OpenRouter(self.server.api_key,self.server.budget_path)
             try:

@@ -259,6 +259,16 @@ def get_connected_api(connection: str, path: str, query: dict | None = None) -> 
 
 
 @mcp.tool()
+def get_openrouter_usage() -> dict:
+    """Get actual USD spending for the configured OpenRouter key.
+
+    Daily/weekly/monthly figures use OpenRouter's UTC periods. The remaining
+    allowance is the key's own limit, when set, rather than the account balance.
+    """
+    return call('get_openrouter_usage')
+
+
+@mcp.tool()
 def search_web(query: str, domains: list[str] | None = None) -> dict:
     """Search the live web through OpenRouter and return an answer with actual source URLs.
 

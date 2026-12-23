@@ -145,6 +145,8 @@ Budugu's default model is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter. Vo
 
 The relay records reservations and reported upstream costs in `budget.sqlite`, blocking additional paid requests when the configured allowance is exhausted. Actual provider charges, model availability and external hosting costs depend on your accounts. See [OpenRouter pricing](https://openrouter.ai/models). Deterministic ledger operations and worker reminders continue without paid inference. Use `/spend` in the standalone bot. The provider dashboard also shows actual account usage. The cap governs calls through the Budugu relay.
 
+In Hermes mode, ask Budugu how much the OpenRouter key has spent. The `get_openrouter_usage` tool retrieves provider-reported dollar totals for the current UTC day, week and month without using inference to perform the lookup. Daily and monthly periods differ from the tracker time zone when it is outside UTC. The bundled `daily_token_report.py` script can also be scheduled as a Hermes no-agent job to report token statistics, billed spend and the key's remaining allowance. It uses the private relay and does not need the upstream key in the agent profile. [OpenRouter usage and limits](https://openrouter.ai/docs/api_reference/limits).
+
 ## Run on your laptop
 
 Budugu works on macOS, Linux, and Windows through WSL2. You can talk to the Telegram bot from your phone while the assistant runs on your laptop. All network connections are outbound, and the private relay listens on your own computer.

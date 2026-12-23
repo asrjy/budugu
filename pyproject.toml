@@ -24,6 +24,7 @@ include = ["budugu*"]
 
 [tool.setuptools.data-files]
 "share/budugu/hermes" = ["deploy/hermes/gateway.py", "deploy/hermes/ledger_mcp.py", "deploy/hermes/SOUL.md"]
+"share/budugu/hermes/scripts" = ["deploy/hermes/scripts/daily_token_report.py"]
 "share/budugu/hermes/skills/budugu-tracker" = ["deploy/hermes/skills/budugu-tracker/SKILL.md"]
 "share/budugu/hermes/skills/today" = ["deploy/hermes/skills/today/SKILL.md"]
 "share/budugu/hermes/skills/source-nutrition" = ["deploy/hermes/skills/source-nutrition/SKILL.md"]
