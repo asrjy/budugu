@@ -7,7 +7,7 @@ from .clients import BudgetExceeded, RemoteError
 from .config import local_zone
 from .store import next_due
 from .meal_days import MEAL_SLOTS, meal_slot, resolution, set_skipped
-from .history import restore_change, run_once
+from .history import digest, restore_change, run_once
 
 
 ZONE = local_zone()
@@ -219,12 +219,13 @@ class Assistant:
             meal['entry_id'] = a.get('entry_id') or (draft or {}).get('entry_id')
             existing = draft or {}
             if meal['entry_id']:
-                entry = self.db.execute("SELECT day,body FROM entries WHERE kind='meal' AND id=?",(meal['entry_id'],)).fetchone()
+                entry = self.db.execute("SELECT * FROM entries WHERE kind='meal' AND id=?",(meal['entry_id'],)).fetchone()
                 if not entry:
                     raise ValueError('I could not find that meal. Check /meals.')
                 if 'day' in a and meal['day']!=entry['day']:
                     raise ValueError(f'This meal is recorded on {entry["day"]}. Use move_entry to change its day.')
                 meal['day'] = entry['day']
+                meal['base_revision'] = digest(dict(entry))
                 existing = {**json.loads(entry['body']),**existing}
             fiber = a.get('fiber',existing.get('fiber'))
             if fiber is not None:
@@ -361,6 +362,11 @@ class Assistant:
             meal.update(price_inr=payload['price_inr'],price_estimated=payload.get('price_estimated',False))
         entry_id = payload.get('entry_id')
         if entry_id:
+            if 'base_revision' in payload:
+                current = self.db.execute("SELECT * FROM entries WHERE id=? AND kind='meal'",
+                                          (entry_id,)).fetchone()
+                if not current or digest(dict(current)) != payload['base_revision']:
+                    raise ValueError('This meal changed after the draft was created. Read the current meal before editing.')
             result = self.db.execute("UPDATE entries SET body=? WHERE id=? AND day=? AND kind='meal'",
                                      (json.dumps(meal),entry_id,day))
             if not result.rowcount:

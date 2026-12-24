@@ -151,6 +151,40 @@ The personal-assistant skill adds persistent commitments, searchable knowledge, 
 
 Verified food and recipe versions can be scaled without new paid research. USDA lookups have a persistent reference cache. Garmin's authorized sleep summaries, HRV and Body Battery readings are imported separately from the daily tracker layout. Trend comparisons require substantial data coverage and meaningful magnitude; missing days do not count as zero. Learned preferences retain evidence. Reusable typed workflows are tested using isolated fixtures before activation; previous versions and failures can be inspected through chat.
 
+### Telegram dashboard
+
+The optional Mini App opens from the **Dashboard** button in the owner's Budugu chat. Use it to browse meal history, confirm drafts, correct a portion or date, and mark meal slots as skipped. It also shows 7- and 30-day trends, upcoming reminders, commitments, goals, and meal check-in times. Dashboard actions use the same ledger and sync queue as chat and run without model calls.
+
+To preview the screens, run `python scripts/preview_miniapp.py` and open the printed URL. The preview uses an in-memory sample ledger. Add `--port 18775` if the default port is in use.
+
+To enable the Mini App on an existing Hermes worker:
+
+1. Add `BUDUGU_MINIAPP_URL=https://your-host.example/budugu/` to the worker's environment file. The optional `BUDUGU_MINIAPP_PORT` defaults to `18772`.
+2. In the HTTPS server for that hostname, proxy only the dashboard path to its dedicated localhost listener. For Caddy, add this inside your site's block:
+
+   ```caddy
+   @buduguDashboard path /budugu /budugu/*
+   handle @buduguDashboard {
+       reverse_proxy 127.0.0.1:18772 {
+           header_up -Cookie
+       }
+   }
+   ```
+
+   For Nginx, add this inside the HTTPS server block:
+
+   ```nginx
+   location /budugu/ {
+       proxy_pass http://127.0.0.1:18772;
+       proxy_read_timeout 55s;
+       client_max_body_size 8k;
+   }
+   ```
+
+3. Restart the worker. It registers the **Dashboard** chat menu button for the paired owner. Existing slash commands can still be typed in chat. Open the dashboard from Telegram to establish a session. Reopen it if the session expires.
+
+Telegram serves the launch button, and your HTTPS server serves the app. The dashboard verifies Telegram's signed launch data and checks the paired Telegram owner before reading or writing records. Keep the Hermes relay on its private port. To disable the dashboard, remove its URL setting and proxy route, then reset the owner's bot menu with Telegram's `setChatMenuButton` using `menu_button.type=default`.
+
 ## Cost and models
 
 Budugu's default model is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter. Voice transcription uses `openai/whisper-large-v3-turbo`. The relay supplies the live local clock, handles chat/vision/web-search calls, and meters model charges. Set `BUDUGU_MONTHLY_BUDGET_USD` to the amount you want the instance to allow each calendar month. The default is $8, leaving some headroom on a $10 credit balance.

@@ -22,6 +22,7 @@ flowchart LR
         hermes_data[("Hermes profile<br/>Sessions, skills, memory")]
         mcp["Budugu tracker tools<br/>MCP server"]
         bridge["Authenticated loopback bridge<br/>127.0.0.1:18769"]
+        dashboard["Optional Telegram dashboard<br/>HTTPS proxy to dedicated loopback listener"]
         worker["Budugu worker<br/>Ledger, outbox & synchronization"]
         state[("state.sqlite<br/>Tracker, history, goals, knowledge, rules")]
         recovery[("Encrypted recovery archives")]
@@ -33,6 +34,8 @@ flowchart LR
     launcher --> hermes
     launcher --> worker
     user <--> telegram
+    telegram -->|Dashboard button| dashboard
+    dashboard <-->|Owner-verified reads and edits| worker
     telegram -->|Long poll updates| hermes
     hermes -->|Deterministic Telegram commands| bridge
     hermes -->|Chat replies| telegram
@@ -67,6 +70,7 @@ flowchart LR
 | Hermes gateway | Only Telegram poller in Hermes mode. Uses the paired owner, runs tools, and saves sessions and learned skills under the instance Hermes profile (`BUDUGU_HERMES_HOME`). | [Service](deploy/hermes/budugu-hermes.service), [profile setup](deploy/hermes/stage.py) |
 | Tracker tools | Exposes `read_entries`, `read_settings`, `list_deleted`, `apply_action`, `log_meal`, `move_entry`, `meal_skip`, `read_history`, `undo_change`, `projection_conflicts`, `resolve_projection`, `save_record`, `find_records`, `change_record_status`, `delete_record`, `goal_progress`, `estimate_saved_food`, `trend_analysis`, `refresh_recovery`, `recovery_readings`, `learn_preference`, `forget_learning`, `observe_workflow`, `validate_workflow`, `execute_workflow`, `record_failure`, `notion_show_layout`, `notion_create_view`, `notion_update_view`, `notion_arrange_columns`, `notion_update_properties`, `notion_read_records`, `notion_list_blocks`, `notion_append_blocks`, `notion_update_block`, `notion_archive_block`, `inspect_workbook`, `repair_workbook`, `workbook_layout`, `list_connections`, `get_connected_api`, `get_openrouter_usage`, `search_web`, `lookup_food_nutrition`, `calculate_portions` to Hermes. | [MCP server](deploy/hermes/ledger_mcp.py), [tracker actions](budugu/ledger.py) |
 | Loopback bridge | Authenticates tracker and model requests. Adds the live local clock to inference and web search, routes them to OpenRouter, reads actual key-level USD usage, and records charges in SQLite. | [Bridge](budugu/bridge.py), [budget logic](budugu/clients.py), [provider spend](budugu/spend.py) |
+| Telegram dashboard | Verifies Telegram launch data against the paired owner and queues a limited set of reads and edits on the tracker worker. Serves only the Mini App through a separate HTTPS proxy route. | [Dashboard server](budugu/miniapp.py), [tracker operations](budugu/miniapp_data.py), [setup](README.md#telegram-dashboard) |
 | Voice transcription | Converts Telegram voice notes to text via `openai/whisper-large-v3-turbo` on OpenRouter, using the shared AI budget. | [Audio uploads](budugu/audio.py), [transcription and budget](budugu/clients.py) |
 | Nutrition tools | Retrieves USDA reference values and calculates meal totals from source data. | [Nutrition](budugu/nutrition.py), [Hermes skill](deploy/hermes/skills/source-nutrition/SKILL.md) |
 | Budugu worker | Applies tracker actions, sends reminders and check-ins, and retries tracker sync. Its state lives under `BUDUGU_STATE_DIR`. A local-only instance needs no tracker credential. | [Worker loop](budugu/__main__.py), [worker override](deploy/hermes/worker.conf) |

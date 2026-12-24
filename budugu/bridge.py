@@ -29,8 +29,8 @@ MODEL_RESERVATION = 150_000
 
 
 class Bridge(ThreadingHTTPServer):
-    def __init__(self, secret, api_key, budget_path, credential_directory=None):
-        super().__init__(('127.0.0.1',bridge_port(PORT)), Handler)
+    def __init__(self, secret, api_key, budget_path, credential_directory=None, *, port=None):
+        super().__init__(('127.0.0.1',bridge_port(PORT) if port is None else port), Handler)
         self.secret = secret.encode()
         self.api_key = api_key
         self.budget_path = budget_path
@@ -72,6 +72,15 @@ class Bridge(ThreadingHTTPServer):
 
     def start(self):
         Thread(target=self.serve_forever,daemon=True).start()
+
+    def request_ledger(self, body):
+        job = Future()
+        try:
+            self.jobs.put_nowait((job,body))
+            return 200, job.result(timeout=45)
+        except (Full,TimeoutError):
+            job.cancel()
+            return 503, {'error':'Tracker busy. Check the current entry before retrying.'}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -207,15 +216,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.send_json(200,{'data':data})
             return
-        job = Future()
-        try:
-            self.server.jobs.put_nowait((job,body))
-            result = job.result(timeout=45)
-        except (Full,TimeoutError):
-            job.cancel()
-            self.send_json(503,{'error':'Tracker busy. Read back the tracker before retrying a write.'})
-        else:
-            self.send_json(200,result)
+        self.send_json(*self.server.request_ledger(body))
 
     def complete(self,body):
         messages = body.get('messages')

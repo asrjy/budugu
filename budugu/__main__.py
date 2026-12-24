@@ -105,12 +105,30 @@ def run():
                           tracker_url=store.get(CONFIG_KEY,{}).get('url') if notion else None,
                           tracker_backend='notion' if notion else 'sheets' if workbook else 'local')
     bridge = None
+    miniapp = None
     garmin = None
     garmin_page = None
     weekly = None
     if args.worker:
         bridge = Bridge(os.environ['BUDUGU_HERMES_SECRET'],api_key,budget_path,
                         os.environ.get('CREDENTIALS_DIRECTORY'))
+        dashboard_url = os.environ.get('BUDUGU_MINIAPP_URL')
+        if dashboard_url:
+            from .miniapp import MiniAppServer, validate_url
+            try:
+                validate_url(dashboard_url)
+                port = int(os.environ.get('BUDUGU_MINIAPP_PORT','18772'))
+                if not 1024 <= port <= 65535:
+                    raise ValueError('BUDUGU_MINIAPP_PORT must be between 1024 and 65535.')
+                miniapp = MiniAppServer(port,token,store.get('owner'),bridge.request_ledger)
+            except (ValueError,OSError) as exc:
+                raise SystemExit(f'Could not start Budugu dashboard. {exc}') from exc
+            miniapp.start()
+            try:
+                tg.api('setChatMenuButton',chat_id=store.get('owner'),
+                       menu_button={'type':'web_app','text':'Dashboard','web_app':{'url':dashboard_url}})
+            except RemoteError as exc:
+                log.warning('Could not register Telegram dashboard menu: %s',exc)
         bridge.start()
     connections = bridge.connections if bridge else Connections(os.environ.get('CREDENTIALS_DIRECTORY'))
     garmin = GarminSync(connections,store,datetime.now(ZONE))
@@ -258,6 +276,9 @@ def run():
                             store.say('I could not apply that. '+str(exc)[:180])
                         else:
                             store.say('I could not complete that request. Try again in a moment.')
+    if miniapp:
+        miniapp.shutdown()
+        miniapp.server_close()
     if bridge:
         bridge.shutdown()
         bridge.server_close()

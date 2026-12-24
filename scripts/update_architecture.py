@@ -108,6 +108,7 @@ flowchart LR
         hermes_data[("Hermes profile<br/>Sessions, skills, memory")]
         mcp["Budugu tracker tools<br/>MCP server"]
         bridge["Authenticated loopback bridge<br/>{address}"]
+        dashboard["Optional Telegram dashboard<br/>HTTPS proxy to dedicated loopback listener"]
         worker["Budugu worker<br/>Ledger, outbox & synchronization"]
         state[("state.sqlite<br/>Tracker, history, goals, knowledge, rules")]
         recovery[("Encrypted recovery archives")]
@@ -119,6 +120,8 @@ flowchart LR
     launcher --> hermes
     launcher --> worker
     user <--> telegram
+    telegram -->|Dashboard button| dashboard
+    dashboard <-->|Owner-verified reads and edits| worker
     telegram -->|Long poll updates| hermes
     hermes -->|Deterministic Telegram commands| bridge
     hermes -->|Chat replies| telegram
@@ -152,6 +155,7 @@ flowchart LR
 | Hermes gateway | Only Telegram poller in Hermes mode. Uses the paired owner, runs tools, and saves sessions and learned skills under the instance Hermes profile (`BUDUGU_HERMES_HOME`). | [Service]({HERMES_UNIT}), [profile setup]({PROFILE}) |
 | Tracker tools | Exposes {', '.join(f'`{name}`' for name in tools)} to Hermes. | [MCP server]({MCP}), [tracker actions](budugu/ledger.py) |
 | Loopback bridge | Authenticates tracker and model requests. Adds the live local clock to inference and web search, routes them to OpenRouter, reads actual key-level USD usage, and records charges in SQLite. | [Bridge]({BRIDGE}), [budget logic]({CLIENTS}), [provider spend](budugu/spend.py) |
+| Telegram dashboard | Verifies Telegram launch data against the paired owner and queues a limited set of reads and edits on the tracker worker. Serves only the Mini App through a separate HTTPS proxy route. | [Dashboard server](budugu/miniapp.py), [tracker operations](budugu/miniapp_data.py), [setup](README.md#telegram-dashboard) |
 | Voice transcription | Converts Telegram voice notes to text via `{transcription_model}` on OpenRouter, using the shared AI budget. | [Audio uploads](budugu/audio.py), [transcription and budget]({CLIENTS}) |
 | Nutrition tools | Retrieves USDA reference values and calculates meal totals from source data. | [Nutrition]({NUTRITION}), [Hermes skill](deploy/hermes/skills/source-nutrition/SKILL.md) |
 | Budugu worker | Applies tracker actions, sends reminders and check-ins, and retries tracker sync. Its state lives under `BUDUGU_STATE_DIR`. A local-only instance needs no tracker credential. | [Worker loop](budugu/__main__.py), [worker override]({WORKER_OVERRIDE}) |
