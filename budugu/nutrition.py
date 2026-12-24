@@ -12,10 +12,11 @@ USDA_TYPES = ('Foundation','SR Legacy')
 USDA_NUTRIENTS = {'kcal':(1008,2048,2047),'protein':(1003,),'carbs':(1005,),'fat':(1004,)}
 
 
-def lookup_food_nutrition(food):
+def lookup_food_nutrition(food, *, cached=True):
     if not isinstance(food,str) or not 2<=len(food.strip())<=160:
         raise ValueError('Provide a food name between 2 and 160 characters.')
-    return lookup_usda(' '.join(food.lower().split()))
+    name=' '.join(food.lower().split())
+    return lookup_usda(name) if cached else lookup_usda.__wrapped__(name)
 
 
 @lru_cache(maxsize=128)

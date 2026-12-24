@@ -1,5 +1,6 @@
 import json
 import os
+import uuid
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -11,6 +12,8 @@ mcp = FastMCP('Budugu tracker')
 
 
 def call(method, **arguments):
+    if method=='apply_action':
+        arguments['operation_id'] = arguments.get('operation_id') or uuid.uuid4().hex
     payload = json.dumps({'method':method,**arguments}).encode()
     bridge_url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
     request = Request(bridge_url+'/ledger',data=payload,headers={
@@ -42,21 +45,23 @@ def list_deleted() -> dict:
 
 
 @mcp.tool()
-def apply_action(action: dict) -> dict:
+def apply_action(action: dict, operation_id: str = '') -> dict:
     """Apply a single operation to the tracker. Read the budugu-tracker skill for each action's fields.
 
     For meals, prefer the typed log_meal tool. Use day (YYYY-MM-DD) for past dates.
     Supports meal, track, note, update_note, delete_entry, restore_entry, layout,
     move_entry, reminder, cancel, memory, forget, undo_memory, meal_logging, checkins, apply and drop.
     """
-    return call('apply_action',action=action)
+    return call('apply_action',action=action,operation_id=operation_id)
 
 
 @mcp.tool()
 def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
              day: str = '', entry_id: int | None = None, assumption: str = '',
              price_inr: float | None = None, price_estimated: bool | None = None,
-             preview: bool = False, fiber: float | None = None) -> dict:
+             preview: bool = False, fiber: float | None = None, slot: str = '',
+             sources: list[dict] | None = None, ingredients: list[dict] | None = None,
+             confidence: str = '', food_version_id: str = '', operation_id: str = '', occurrence: int = 1) -> dict:
     """Log or correct a meal with calories, grams of macros, dietary fiber, and optional price in INR.
 
     Use day=YYYY-MM-DD for a meal eaten on a previous or future date. Omit day
@@ -66,22 +71,167 @@ def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
     """
     action = {'type':'meal','name':name,'kcal':kcal,'protein':protein,'carbs':carbs,
               'fat':fat,'assumption':assumption,'preview':preview}
-    for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),('fiber',fiber)]:
+    for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),('fiber',fiber),('sources',sources),('ingredients',ingredients)]:
         if value is not None:
             action[key] = value
     if day:
         action['day'] = day
-    return call('apply_action',action=action)
+    if slot:
+        action['slot'] = slot
+    if confidence:
+        action['confidence'] = confidence
+    if food_version_id:
+        action['food_version_id'] = food_version_id
+    return call('apply_action',action=action,operation_id=operation_id)
 
 
 @mcp.tool()
-def move_entry(entry_id: int, day: str) -> dict:
+def move_entry(entry_id: int, day: str, operation_id: str = '') -> dict:
     """Move an existing meal, note, or habit record to an explicit YYYY-MM-DD day.
 
     Preserves the entry ID and values, and refreshes both affected month tabs.
     Locate the entry with read_entries first. Can be retried without duplicating it.
     """
-    return call('apply_action',action={'type':'move_entry','entry_id':entry_id,'day':day})
+    return call('apply_action',action={'type':'move_entry','entry_id':entry_id,'day':day},operation_id=operation_id)
+
+
+@mcp.tool()
+def meal_skip(slot: str, day: str = '', skipped: bool = True, operation_id: str = '') -> dict:
+    """Resolve an explicitly skipped breakfast, lunch or dinner. Silence is never a skip."""
+    action = {'type':'meal_skip','slot':slot,'skipped':skipped}
+    if day:
+        action['day'] = day
+    return call('apply_action',action=action,operation_id=operation_id)
+
+
+@mcp.tool()
+def read_history(limit: int = 20, entity: str = '', key: str = '') -> dict:
+    """Inspect managed record changes with exact previous and current values."""
+    return call('read_history',limit=limit,entity=entity or None,key=key or None)
+
+
+@mcp.tool()
+def undo_change(history_id: int | None = None, expected_latest_id: int | None = None, operation_id: str = '') -> dict:
+    """Reverse the latest supported change or an identified historical change. Refuses conflicts."""
+    return call('apply_action',action={'type':'undo_change','history_id':history_id,'expected_latest_id':expected_latest_id},operation_id=operation_id)
+
+
+@mcp.tool()
+def projection_conflicts() -> dict:
+    """Read preserved discrepancies between managed Notion content and the canonical ledger."""
+    return call('projection_conflicts')
+
+
+@mcp.tool()
+def resolve_projection(day: str, component: str, operation_id: str = '') -> dict:
+    """After owner authorization, queue restoration of the ledger projection for a conflicting summary, meals or notes component.
+    For importing a manual correction, first apply the verified changes to the appropriate typed ledger entries, then restore the projection.
+    """
+    return call('apply_action',action={'type':'restore_projection','day':day,'component':component},operation_id=operation_id)
+
+
+@mcp.tool()
+def save_record(kind: str, title: str, body: dict, id: str = '', status: str = '',
+                operation_id: str = '') -> dict:
+    """Create or change a commitment, knowledge item, goal, food reference, automation draft or workflow draft.
+    Read the personal-assistant skill for schemas. Food updates create immutable versions.
+    """
+    action={'type':'record_save','kind':kind,'title':title,'body':body}
+    if id:
+        action['id']=id
+    if status:
+        action['status']=status
+    return call('apply_action',action=action,operation_id=operation_id)
+
+
+@mcp.tool()
+def find_records(kind: str = '', status: str = '', query: str = '', limit: int = 30) -> dict:
+    """Find saved personal records or active learned preferences from any conversation."""
+    return call('record_search',kind=kind,status=status,query=query,limit=limit)
+
+
+@mcp.tool()
+def change_record_status(id: str, status: str, confirmed: bool = False, operation_id: str = '') -> dict:
+    """Complete, pause, archive or resume a saved record. Automation activation requires owner confirmation;
+    a workflow must first pass dry-run validation.
+    """
+    return call('apply_action',action={'type':'record_transition','id':id,'status':status,'confirmed':confirmed},operation_id=operation_id)
+
+
+@mcp.tool()
+def delete_record(id: str, operation_id: str = '') -> dict:
+    """Delete an owner-selected saved record; its previous version is retained in change history."""
+    return call('apply_action',action={'type':'record_delete','id':id},operation_id=operation_id)
+
+
+@mcp.tool()
+def goal_progress() -> dict:
+    """Read progress on active goals, with known measurement coverage."""
+    return call('goal_progress')
+
+
+@mcp.tool()
+def estimate_saved_food(id: str, amount: float, unit: str) -> dict:
+    """Scale a verified food or recipe version in its saved unit, retaining nutritional sources."""
+    return call('food_estimate',id=id,amount=amount,unit=unit)
+
+
+@mcp.tool()
+def trend_analysis(start: str, end: str, metrics: list[str] | None = None) -> dict:
+    """Compare a period to the preceding equally long period. Returns only meaningful changes with sufficient coverage.
+    Use exact inclusive dates for 7, 30, 90 days or a custom period.
+    """
+    return call('trend_analysis',start=start,end=end,metrics=metrics)
+
+
+@mcp.tool()
+def refresh_recovery() -> dict:
+    """Import available recent Garmin recovery values now, without paid inference."""
+    return call('refresh_recovery')
+
+
+@mcp.tool()
+def recovery_readings(start: str, end: str) -> dict:
+    """Read imported Garmin sleep, HRV and Body Battery values with timestamps and units."""
+    return call('recovery_readings',start=start,end=end)
+
+
+@mcp.tool()
+def learn_preference(scope: str, name: str, value: str, evidence: str, explicit: bool = False,
+                     operation_id: str = '', evidence_id: str = '') -> dict:
+    """Record explicit corrections or distinct evidence of safe preferences. Repeated consistent evidence is needed for inference."""
+    return call('apply_action',action={'type':'learn_preference','scope':scope,'name':name,'value':value,'evidence':evidence,'explicit':explicit,'evidence_id':evidence_id},operation_id=operation_id)
+
+
+@mcp.tool()
+def forget_learning(id: str, operation_id: str = '') -> dict:
+    """Archive an unwanted learned preference or workflow and suppress repeated inference from rejected evidence."""
+    return call('apply_action',action={'type':'forget_learning','id':id},operation_id=operation_id)
+
+
+@mcp.tool()
+def observe_workflow(title: str, body: dict, evidence: str, operation_id: str = '', evidence_id: str = '') -> dict:
+    """Record a successful repeated workflow pattern. Three distinct observations can prepare and dry-run a reusable draft."""
+    return call('apply_action',action={'type':'observe_workflow','title':title,'body':body,'evidence':evidence,
+                'evidence_id':evidence_id},operation_id=operation_id)
+
+
+@mcp.tool()
+def validate_workflow(id: str, operation_id: str = '') -> dict:
+    """Execute a workflow's sample cases in isolated in-memory test state with no network writes."""
+    return call('apply_action',action={'type':'validate_workflow','id':id},operation_id=operation_id)
+
+
+@mcp.tool()
+def execute_workflow(id: str, inputs: dict, operation_id: str = '') -> dict:
+    """Run an active, dry-run validated workflow for the owner's current authorized request."""
+    return call('apply_action',action={'type':'execute_workflow','id':id,'inputs':inputs},operation_id=operation_id)
+
+
+@mcp.tool()
+def record_failure(name: str, evidence: str, recovery: str = '', resolved: bool = False, operation_id: str = '') -> dict:
+    """Keep concise redacted failure evidence and the verified recovery procedure when available."""
+    return call('apply_action',action={'type':'record_failure','name':name,'evidence':evidence,'recovery':recovery,'resolved':resolved},operation_id=operation_id)
 
 
 @mcp.tool()
@@ -280,13 +430,13 @@ def search_web(query: str, domains: list[str] | None = None) -> dict:
 
 
 @mcp.tool()
-def lookup_food_nutrition(food: str) -> dict:
+def lookup_food_nutrition(food: str, refresh: bool = False) -> dict:
     """Get live USDA FoodData Central matches for a generic food, per 100 g.
 
     Include the cooked or raw form in the name. Choose a matching description and
     cite its USDA URL. Use search_web for branded products or unmatched foods.
     """
-    return call('lookup_food_nutrition',food=food)
+    return call('lookup_food_nutrition',food=food,refresh=refresh)
 
 
 @mcp.tool()

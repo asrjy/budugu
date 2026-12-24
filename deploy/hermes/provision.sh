@@ -35,12 +35,12 @@ if ! id budugu-hermes >/dev/null 2>&1; then
     useradd --system --user-group --home-dir "$home" --shell /usr/sbin/nologin budugu-hermes
 fi
 install -d -m 0755 "$app/hermes"
-install -m 0644 "$work"/deploy/hermes/{ledger_mcp,gateway,telegram_commands}.py "$app/hermes/"
+install -m 0644 "$work"/deploy/hermes/{ledger_mcp,gateway,telegram_commands,operation_identity}.py "$app/hermes/"
 install -d -o budugu-hermes -g budugu-hermes -m 0700 "$home" "$home/workspace" \
     "$home/skills" "$home/skills/budugu-tracker" "$home/skills/today" "$home/skills/source-nutrition" \
-    "$home/skills/workbook-design" "$home/skills/proactive-assistant" "$home/skills/notion-tracker"
+    "$home/skills/workbook-design" "$home/skills/proactive-assistant" "$home/skills/notion-tracker" "$home/skills/personal-assistant"
 install -o budugu-hermes -g budugu-hermes -m 0600 "$work/deploy/hermes/SOUL.md" "$home/SOUL.md"
-for skill in budugu-tracker today source-nutrition workbook-design proactive-assistant notion-tracker; do
+for skill in budugu-tracker today source-nutrition workbook-design proactive-assistant notion-tracker personal-assistant; do
     install -o budugu-hermes -g budugu-hermes -m 0600 "$work/deploy/hermes/skills/$skill/SKILL.md" "$home/skills/$skill/SKILL.md"
 done
 cd "$work"

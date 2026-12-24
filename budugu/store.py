@@ -3,6 +3,13 @@ import json
 import sqlite3
 from datetime import date, datetime, timedelta
 
+from .history import install as install_history
+from .personal import install as install_personal
+from .projection import install as install_projection
+from .health import install as install_health
+from .recovery import install as install_recovery
+from .learning import install as install_learning
+
 
 def week_end_for_day(day):
     """The Saturday ending the Sunday-through-Saturday week."""
@@ -56,13 +63,20 @@ class Store:
                 id INTEGER PRIMARY KEY, body TEXT NOT NULL, markup TEXT
             );
         ''')
+        install_personal(self.db)
+        install_history(self.db)
+        install_projection(self.db)
+        install_health(self.db)
+        install_recovery(self.db)
+        install_learning(self.db)
+        self.db.commit()
 
     def get(self, key, default=None):
         row = self.db.execute('SELECT value FROM settings WHERE key=?', (key,)).fetchone()
         return json.loads(row['value']) if row else default
 
     def set(self, key, value):
-        self.db.execute('INSERT OR REPLACE INTO settings VALUES (?,?)', (key, json.dumps(value)))
+        self.db.execute('INSERT INTO settings(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value', (key, json.dumps(value)))
 
     def say(self, body, buttons=None):
         self.db.execute('INSERT INTO outbox (body,markup) VALUES (?,?)',

@@ -210,6 +210,8 @@ class GarminPageSync:
         self.layout_check_after = 0
         self.block_layout = None
         self.managed_page = ManagedPage(self)
+        self.audit_after = 0
+        self.audit_index = 0
 
     def uses_blocks(self,store):
         if self.notion.read_config(store).get('layout')=='page':
@@ -397,6 +399,15 @@ class GarminPageSync:
         managed = self.notion.read_config(store).get('layout')=='page'
         days = sorted(set(store.get('garmin_page_days',[]))|
                       (set(store.get('page_dirty_days',[])) if managed else set()))
+        if managed and not days and time.monotonic()>=self.audit_after:
+            # Scan a rotating historic date even without a local write, so
+            # direct Notion edits are noticed eventually.
+            known = [row[0] for row in store.db.execute('SELECT DISTINCT day FROM entries ORDER BY day DESC')]
+            if known:
+                chosen = known[self.audit_index % len(known)]
+                self.audit_index += 1
+                days = sorted({known[0],chosen})
+            self.audit_after = time.monotonic()+1800
         for day in days:
             try:
                 self.sync_day(store,day)
@@ -405,3 +416,6 @@ class GarminPageSync:
                 self.retry_after = time.monotonic()+60
                 return
             log.info('Updated Garmin measurements on the Notion page for %s.',day)
+        if managed and store.get('projection_initial_review') and not store.get('page_dirty_days',[]) and not store.get('garmin_page_days',[]):
+            with store.db:
+                store.set('projection_initial_review',False)

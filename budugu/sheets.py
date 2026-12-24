@@ -7,6 +7,7 @@ from google.auth.transport.requests import AuthorizedSession
 from google.oauth2.service_account import Credentials
 
 from .clients import RemoteError
+from . import projection
 from .workbook_layout import DEFAULT, MONTH, SETTING, daily_rows, width_for
 
 
@@ -214,6 +215,13 @@ class Workbook:
         return {'tab':month,'first_row':first,'last_row':last,'updated':bool(requests),
                 'repetitions_cleared':cleared}
 
+    def managed_values(self, month, height, width):
+        response=self.api('GET',params={'ranges':f"'{month}'!A1:{column_label(width)}{height}",
+            'includeGridData':'true','fields':'sheets(data(rowData(values(userEnteredValue))))'})
+        data=response['sheets'][0].get('data') or [{}]
+        rows=[[item.get('userEnteredValue') for item in row.get('values',[])] for row in data[0].get('rowData',[])]
+        return trim_values(rows)
+
     def sync(self, store, month):
         tabs = self.tabs()
         layout = store.get(SETTING,DEFAULT)
@@ -232,6 +240,13 @@ class Workbook:
         previous,metadata = managed_columns(current)
         row_count = max(current['gridProperties']['rowCount'],len(rows))
         column_count = max(current['gridProperties']['columnCount'],width,previous)
+        desired=trim_values([[cell(values[i] if i<len(values) else None,style,theme).get('userEnteredValue')
+                              for i in range(width)] for style,values in rows])
+        component=f'sheet:{month}'
+        height=current['gridProperties']['rowCount']
+        observed=self.managed_values(month,height,min(current['gridProperties']['columnCount'],max(width,previous)))
+        if not projection.begin(store,month+'-01',component,observed,desired,equivalent=not observed):
+            return
         grid = {'rowCount':row_count,'columnCount':column_count,'frozenRowCount':2,'hideGridlines':True}
         if width>6 or metadata is not None:
             grid['frozenColumnCount'] = 2 if width>6 else 0
@@ -259,6 +274,20 @@ class Workbook:
                 'dataFilters':[{'developerMetadataLookup':{'metadataId':metadata}}],
                 'developerMetadata':{'metadataValue':str(width)},'fields':'metadataValue'}})
         self.api('POST', ':batchUpdate', json={'requests':requests})
+        readback=self.managed_values(month,row_count,max(width,previous))
+        if readback!=desired:
+            raise RemoteError('Could not verify the managed sheet values.')
+        projection.verified(store,month+'-01',component,readback)
+
+
+def trim_values(rows):
+    result=[list(row) for row in rows]
+    for row in result:
+        while row and row[-1] is None:
+            row.pop()
+    while result and not result[-1]:
+        result.pop()
+    return result
 
 
 def cell(value, style, theme='green'):

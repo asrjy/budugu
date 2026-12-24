@@ -23,7 +23,9 @@ flowchart LR
         mcp["Budugu tracker tools<br/>MCP server"]
         bridge["Authenticated loopback bridge<br/>127.0.0.1:18769"]
         worker["Budugu worker<br/>Ledger, outbox & synchronization"]
-        state[("state.sqlite<br/>Entries, reminders, preferences")]
+        state[("state.sqlite<br/>Tracker, history, goals, knowledge, rules")]
+        recovery[("Encrypted recovery archives")]
+        cache[("Verified nutrition references")]
         page["Managed daily page<br/>Nutrition & weekly summaries"]
         budget[("budget.sqlite<br/>Model spend")]
     end
@@ -32,7 +34,7 @@ flowchart LR
     launcher --> worker
     user <--> telegram
     telegram -->|Long poll updates| hermes
-    hermes -->|Local /garmin command| bridge
+    hermes -->|Deterministic Telegram commands| bridge
     hermes -->|Chat replies| telegram
     hermes <--> hermes_data
     hermes <--> scheduler
@@ -44,10 +46,13 @@ flowchart LR
     bridge <--> budget
     bridge <-->|Chat, images, search, transcription| router
     bridge <-->|Food reference values| usda
+    bridge <--> cache
     bridge <-->|Authenticated API reads| api0
     bridge <-->|Authenticated API reads| api1
     worker -->|Garmin refresh on logging and nightly| api1
     worker <--> state
+    state --> recovery
+    hermes_data --> recovery
     worker <-->|Sync when configured as primary, inspect and repair| sheets
     worker --> page
     page <-->|Daily blocks and weekly tables| notion
@@ -60,13 +65,18 @@ flowchart LR
 | Component | Responsibility | Source |
 | --- | --- | --- |
 | Hermes gateway | Only Telegram poller in Hermes mode. Uses the paired owner, runs tools, and saves sessions and learned skills under the instance Hermes profile (`BUDUGU_HERMES_HOME`). | [Service](deploy/hermes/budugu-hermes.service), [profile setup](deploy/hermes/stage.py) |
-| Tracker tools | Exposes `read_entries`, `read_settings`, `list_deleted`, `apply_action`, `log_meal`, `move_entry`, `notion_show_layout`, `notion_create_view`, `notion_update_view`, `notion_arrange_columns`, `notion_update_properties`, `notion_read_records`, `notion_list_blocks`, `notion_append_blocks`, `notion_update_block`, `notion_archive_block`, `inspect_workbook`, `repair_workbook`, `workbook_layout`, `list_connections`, `get_connected_api`, `get_openrouter_usage`, `search_web`, `lookup_food_nutrition`, `calculate_portions` to Hermes. | [MCP server](deploy/hermes/ledger_mcp.py), [tracker actions](budugu/ledger.py) |
+| Tracker tools | Exposes `read_entries`, `read_settings`, `list_deleted`, `apply_action`, `log_meal`, `move_entry`, `meal_skip`, `read_history`, `undo_change`, `projection_conflicts`, `resolve_projection`, `save_record`, `find_records`, `change_record_status`, `delete_record`, `goal_progress`, `estimate_saved_food`, `trend_analysis`, `refresh_recovery`, `recovery_readings`, `learn_preference`, `forget_learning`, `observe_workflow`, `validate_workflow`, `execute_workflow`, `record_failure`, `notion_show_layout`, `notion_create_view`, `notion_update_view`, `notion_arrange_columns`, `notion_update_properties`, `notion_read_records`, `notion_list_blocks`, `notion_append_blocks`, `notion_update_block`, `notion_archive_block`, `inspect_workbook`, `repair_workbook`, `workbook_layout`, `list_connections`, `get_connected_api`, `get_openrouter_usage`, `search_web`, `lookup_food_nutrition`, `calculate_portions` to Hermes. | [MCP server](deploy/hermes/ledger_mcp.py), [tracker actions](budugu/ledger.py) |
 | Loopback bridge | Authenticates tracker and model requests. Adds the live local clock to inference and web search, routes them to OpenRouter, reads actual key-level USD usage, and records charges in SQLite. | [Bridge](budugu/bridge.py), [budget logic](budugu/clients.py), [provider spend](budugu/spend.py) |
 | Voice transcription | Converts Telegram voice notes to text via `openai/whisper-large-v3-turbo` on OpenRouter, using the shared AI budget. | [Audio uploads](budugu/audio.py), [transcription and budget](budugu/clients.py) |
 | Nutrition tools | Retrieves USDA reference values and calculates meal totals from source data. | [Nutrition](budugu/nutrition.py), [Hermes skill](deploy/hermes/skills/source-nutrition/SKILL.md) |
 | Budugu worker | Applies tracker actions, sends reminders and check-ins, and retries tracker sync. Its state lives under `BUDUGU_STATE_DIR`. A local-only instance needs no tracker credential. | [Worker loop](budugu/__main__.py), [worker override](deploy/hermes/worker.conf) |
 | Garmin sync | Refreshes the current day's device measurements after ledger or Notion block writes, imports the prior day at 00:15 local time, and refreshes recent completed days at 08:00 local time. The deterministic Telegram `/garmin` command refreshes today's readings and the daily Notion page without paid inference. Updates daily measurements, calorie offset, fiber, mobility, and step/protein goal highlights in the one-page daily summary table. | [Import](budugu/garmin.py), [API connections](budugu/integrations.py), [Command](deploy/hermes/telegram_commands.py) |
-| Weekly summaries | Creates the completed Sunday–Saturday week's target/value table between the following Sunday and preceding Saturday in the newest-first tracker, refreshes late Garmin readings and affected weeks, and counts Hevy workouts and recorded nutrition. | [Weekly summary](budugu/weekly.py) |
+| Durable actions and history | Idempotent receipts, previous/current record history, provenance, explicit meal slots and undo. | [History](budugu/history.py), [meal resolution](budugu/meal_days.py), [ledger](budugu/ledger.py) |
+| Personal intelligence | Commitments, knowledge, goals, approved conditional rules, food versions and evidence-backed preferences. | [Persistent records](budugu/personal.py), [learning](budugu/learning.py) |
+| Reconciliation | Retains last verified tracker projections, safe retry intents and external conflicts for owner review. | [Projection](budugu/projection.py), [managed page](budugu/managed_page.py) |
+| Recovery and cost controls | Garmin sleep, HRV and Body Battery; useful trend comparisons; deterministic commands and spend forecasting. | [Recovery](budugu/recovery.py), [trends](budugu/trends.py), [commands](budugu/commands.py), [forecast](budugu/budget_forecast.py) |
+| Operational recovery | Encrypted consistent instance snapshots, isolated restores and deduplicated health incidents. | [Backup](budugu/backup.py), [health](budugu/health.py) |
+| Weekly summaries | Creates the completed Sunday–Saturday week's target/value table between the following Sunday and preceding Saturday in the newest-first tracker, refreshes late Garmin readings and affected weeks, evaluates active rest, and limits confirmed nutrition outcomes to complete days. | [Weekly summary](budugu/weekly.py) |
 | Google Sheets | Displays month tabs generated from the tracker database when selected as the primary interface. | [Sheet renderer](budugu/sheets.py), [layout workflow](budugu/workbook_layout.py), [database](budugu/store.py) |
 | Notion | Optional primary interface. Fresh managed pages render ledger totals, meal details, notes and weekly tables; database mode syncs daily and entry records by stable ID. Tools can inspect and edit blocks or views. | [Notion adapter](budugu/notion.py), [managed page](budugu/managed_page.py), [page blocks](budugu/notion_blocks.py), [Hermes skill](deploy/hermes/skills/notion-tracker/SKILL.md) |
 | Portable setup | Checks credentials, pairs one Telegram owner, creates an instance Hermes profile, and starts the worker and gateway together. Standalone mode runs the Telegram worker directly. | [CLI](budugu/cli.py), [configuration](budugu/config.py), [installation guide](README.md) |

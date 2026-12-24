@@ -3,6 +3,7 @@
 import json
 import logging
 import time
+from decimal import Decimal
 from datetime import datetime, timedelta, time as day_time
 from .config import local_zone
 
@@ -13,6 +14,7 @@ from .notion_blocks import (
     protein_target, table_cells, page_section_position, heading_week_end, cell_colors,
 )
 from .store import week_end_for_day
+from .meal_days import resolution
 
 
 log = logging.getLogger('budugu.weekly')
@@ -38,19 +40,26 @@ def days_ratio(hit,available):
     return f'{hit} / {available} recorded days' if available else 'No data'
 
 
-def weekly_rows(store,days,readings,workouts,end,include_garmin=True):
+def weekly_rows(store,days,readings,workouts,end,include_garmin=True,workout_dates=None):
     goal = protein_target(store)
     nutrition_days = deficit = surplus = protein_hits = protein_days = offset_days = step_hits = step_days = 0
     net = 0
+    rest = rest_known = 0
     for i in range(7):
         day = (end-timedelta(days=6-i)).isoformat()
         daily = days.get(day,{})
         garmin = readings.get(day,{})
-        intake = numeric_amount(daily.get('Calories Intake'),'kcal')
-        protein = numeric_amount(daily.get('Protein (g)'),'g')
-        burn = numeric_amount(daily.get('Total Burn (kcal)'),'kcal')
-        meal = store.db.execute("SELECT 1 FROM entries WHERE day=? AND kind='meal' LIMIT 1",(day,)).fetchone()
-        if intake is not None and (intake>0 or meal):
+        totals = store.totals(day)
+        intake = Decimal(str(totals['kcal']))
+        protein = Decimal(str(totals['protein']))
+        burn = garmin.get('Garmin Total Burn (kcal)')
+        if burn is not None:
+            burn = Decimal(str(burn))
+        else:
+            reading = store.db.execute("SELECT entries.body FROM entries JOIN trackers ON trackers.id=entries.tracker_id WHERE day=? AND trackers.label='Garmin Total Burn (kcal)'",(day,)).fetchone()
+            burn = Decimal(str(json.loads(reading[0]))) if reading else numeric_amount(daily.get('Total Burn (kcal)'),'kcal')
+        complete = resolution(store,day)['complete']
+        if complete and intake is not None:
             nutrition_days += 1
             if burn is not None:
                 offset = intake-burn
@@ -65,9 +74,25 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True):
         if step_count is None:
             step_count = numeric_amount(daily.get('Steps'))
         step_goal = garmin.get('Garmin Step Goal',store.get('garmin_step_goal:'+day))
-        if step_count is not None and step_goal is not None:
+        steps_known = step_count is not None and step_goal is not None
+        if steps_known:
             step_days += 1
             step_hits += step_count>=step_goal
+        tracker = {row['label'].lower():json.loads(row['body']) for row in store.db.execute(
+            "SELECT trackers.label, entries.body FROM entries JOIN trackers ON trackers.id=entries.tracker_id WHERE day=?",
+            (day,))}
+        workout_done = tracker.get('workout')=='Done' or (workout_dates is not None and day in workout_dates)
+        no_workout = tracker.get('workout')=='Skipped' or (workout_dates is not None and day not in workout_dates)
+        mobility = tracker.get('mobility')
+        mobility_yes = mobility=='Done'
+        mobility_no = mobility=='Skipped'
+        if workout_done:
+            rest_known += 1
+        elif no_workout and (mobility_yes or (steps_known and step_count>=step_goal)):
+            rest_known += 1
+            rest += 1
+        elif no_workout and mobility_no and steps_known:
+            rest_known += 1
     net_value = (f'{format(net.normalize(),"+,f") if net else "0"} kcal ({offset_days} recorded days)'
                  if offset_days else 'No data')
     protein_value = (f'{days_ratio(protein_hits,protein_days)} · {goal:g} g/day'
@@ -75,7 +100,7 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True):
     rows = [
         HEADERS,
         ['Workouts done',workouts],
-        [ACTIVE_REST,ACTIVE_REST_PENDING],
+        [ACTIVE_REST,days_ratio(rest,rest_known) if rest_known else 'No data'],
         ['Protein goal days',protein_value],
         ['Nutrition days logged',f'{nutrition_days} / 7 days'],
     ]
@@ -188,6 +213,7 @@ class WeeklySummarySync:
 
     def workout_count(self,store,start,end):
         logged = self.workout_days(store,start,end)
+        self.workout_dates = None
         connections = self.garmin.connections
         if not connections.credential(CONNECTIONS['hevy']):
             return f'{len(logged)} logged workout days'
@@ -211,6 +237,7 @@ class WeeklySummarySync:
             if not rows or oldest<start or page>=result.get('page_count',page):
                 break
             page += 1
+        self.workout_dates = logged | set(workouts.values())
         # A manual workout on a day without a Hevy session still counts.
         return str(len(workouts)+len(logged-set(workouts.values())))
 
@@ -245,13 +272,14 @@ class WeeklySummarySync:
             except (RemoteError,ValueError) as exc:
                 log.warning('Weekly Garmin refresh delayed: %s',exc)
                 complete = False
+        self.workout_dates = None
         try:
             workouts = self.workout_count(store,start,end)
         except (RemoteError,ValueError) as exc:
             log.warning('Weekly Hevy refresh delayed: %s',exc)
             workouts = f'{len(self.workout_days(store,start,end))} logged workout days'
             complete = False
-        rows = weekly_rows(store,daily,readings,workouts,end,include_garmin=self.garmin.enabled)
+        rows = weekly_rows(store,daily,readings,workouts,end,include_garmin=self.garmin.enabled,workout_dates=self.workout_dates)
         heading = next((i for i,block in enumerate(blocks)
                         if block['type']=='heading_3'
                         and plain_text(block['heading_3'].get('rich_text',[]))==title),None)
@@ -282,8 +310,6 @@ class WeeklySummarySync:
                         new_rows.append({'type':'table_row','cells':[name,value]})
                         continue
                     id,old = by_name[name]
-                    if name==ACTIVE_REST and old not in ('',ACTIVE_REST_PENDING):
-                        continue
                     if old!=value:
                         self.notion.api('PATCH','/blocks/'+id,json={'table_row':{'cells':table_cells([name,value])}})
                 if new_rows:

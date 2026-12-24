@@ -85,10 +85,13 @@ class ManagedPageTests(unittest.TestCase):
         heading = {'type':'heading_2','id':'heading','heading_2':{'rich_text':rich_text('Sun, 20 Dec 2026')}}
         table = {'type':'table','id':'summary','table':{'table_width':6}}
         notes = {'type':'toggle','id':'notes','toggle':{'rich_text':rich_text('Notes')}}
-        page.notion.paginate.side_effect = [[],[heading,table,notes],[]]
+        page.notion.paginate.side_effect = [[],[heading,table,notes],[],
+            [{'type':'paragraph','id':'managed-note','paragraph':{'rich_text':rich_text('Activity and notes\nWoke at 08:15\nMobility: Done')}}]]
+        page.notion.api.return_value = {'results':[{'type':'table','id':'meal-table'}]}
         row = ['420 kcal','28 g','43 g','15 g','7 g','Y']
-        page.table_rows.return_value = [('header',NUTRITION_SUMMARY_HEADERS,table_cells(NUTRITION_SUMMARY_HEADERS)),
-                                        ('data',row,table_cells(row))]
+        meal_row = ['Breakfast','420','28','43','15','7']
+        page.table_rows.side_effect = lambda id: ([('mh',MEAL_HEADERS,table_cells(MEAL_HEADERS)),('mr',meal_row,table_cells(meal_row))]
+            if id=='meal-table' else [('header',NUTRITION_SUMMARY_HEADERS,table_cells(NUTRITION_SUMMARY_HEADERS)),('data',row,table_cells(row))])
         ManagedPage(page).render(store,day)
         calls = page.notion.api.call_args_list
         created = calls[0].kwargs['json']['children']

@@ -11,6 +11,11 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger('budugu.telegram_commands')
 GARMIN_COMMAND = ('garmin','Refresh Garmin and Notion (no AI)')
+COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker summary'),
+    ('spend','Actual AI spending and allowance'),('status','Budugu and integration health'),
+    ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
+    ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
+    ('commitments','Outstanding commitments'))
 
 
 def owner_message(message):
@@ -22,12 +27,13 @@ def owner_message(message):
     return str(message.chat.id)==sender and sender in allowed and (not owner or sender==owner)
 
 
-def request_garmin_refresh():
+def request_command(command,operation_id=None):
     try:
         home = Path(os.environ.get('HERMES_HOME',Path.home()))
         secret = (home/'bridge.key').read_text().strip()
         url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
-        request = Request(url+'/ledger',data=b'{"method":"refresh_garmin"}',
+        payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
+        request = Request(url+'/ledger',data=json.dumps(payload).encode(),
                           headers={'Content-Type':'application/json','Authorization':'Bearer '+secret})
         with urlopen(request,timeout=55) as response:
             payload = json.load(response)
@@ -38,7 +44,11 @@ def request_garmin_refresh():
             raise ValueError('Invalid refresh response.')
         return message
     except (OSError,URLError,ValueError,KeyError,TypeError,AttributeError):
-        return 'Garmin refresh did not finish in time. Check the tracker and try /garmin again.'
+        return f'/{command} did not finish in time. Check the tracker before retrying.'
+
+
+def request_garmin_refresh():
+    return request_command('garmin')
 
 
 async def refresh_garmin_command(update,context):
@@ -63,6 +73,21 @@ async def refresh_garmin_command(update,context):
     raise ApplicationHandlerStop
 
 
+
+async def deterministic_command(update,context):
+    from telegram.ext import ApplicationHandlerStop
+    message=update.effective_message
+    if owner_message(message):
+        command=message.text.split()[0].split('@')[0][1:].lower()
+        operation_id=f'telegram-command:{getattr(update,"update_id",message.message_id)}:{command}'
+        result=await asyncio.to_thread(request_command,command,operation_id)
+        try:
+            for offset in range(0,len(result),3900):
+                await message.reply_text(result[offset:offset+3900])
+        except Exception as exc:
+            log.warning('Command delivery failed: %s',type(exc).__name__)
+    raise ApplicationHandlerStop
+
 def install_telegram_commands():
     from telegram.ext import Application, CommandHandler
     from hermes_cli import commands
@@ -75,11 +100,13 @@ def install_telegram_commands():
         group = -100
         if not any(handler.callback is refresh_garmin_command for handler in self.handlers.get(group,[])):
             self.add_handler(CommandHandler(GARMIN_COMMAND[0],refresh_garmin_command,block=True),group=group)
+            for command,_ in COMMANDS[1:]:
+                self.add_handler(CommandHandler(command,deterministic_command,block=True),group=group)
         return result
 
     def menu_with_budugu(*args,**kwargs):
         menu,hidden_count = menu_commands(*args,**kwargs)
-        return [GARMIN_COMMAND,*[item for item in menu if item[0]!=GARMIN_COMMAND[0]]],hidden_count
+        return [*COMMANDS,*[item for item in menu if item[0] not in dict(COMMANDS)]],hidden_count
 
     Application.initialize = initialize_with_budugu
     commands.telegram_menu_commands = menu_with_budugu

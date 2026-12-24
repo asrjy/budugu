@@ -10,6 +10,7 @@ from uuid import UUID
 import requests
 
 from .clients import RemoteError
+from . import projection
 from .sheets import METRICS
 
 
@@ -262,7 +263,7 @@ class NotionTracker:
         pages = self.query(database,filter={'property':field['id'],field['type']:{'equals':key}})
         return self.pages_by_key(database,pages).get(key)
 
-    def upsert(self, database, key, values, page=None):
+    def upsert(self, database, key, values, page=None, guard=None):
         page = page or self.find_page(database,key)
         fields = database['fields']
         links = database.setdefault('pages',{})
@@ -278,10 +279,28 @@ class NotionTracker:
                     page = candidate
         expected = {fields[name]['id']:property_value(fields[name]['type'],value)
                     for name,value in values.items()}
+        if guard:
+            store,day,component=guard
+            def snapshot(item):
+                if item is None:
+                    return None
+                by_id={prop['id']:prop for prop in item['properties'].values()}
+                return {'values':{name:scalar(by_id.get(fields[name]['id'],{})) for name in values},
+                        'archived':bool(item.get('in_trash') or item.get('archived'))}
+            desired={'values':{name:scalar({'type':fields[name]['type'],**property_value(fields[name]['type'],value)})
+                               for name,value in values.items()},'archived':False}
+            observed=snapshot(page)
+            if not projection.begin(store,day,component,observed,desired):
+                return False
         if page is None:
             created = self.api('POST','/pages',json={
                 'parent':{'data_source_id':database['source_id']},'properties':expected})
             links[str(key)] = created['id']
+            if guard:
+                observed=snapshot(self.api('GET','/pages/'+created['id']))
+                if observed!=desired:
+                    raise RemoteError('Could not verify created Notion record.')
+                projection.verified(store,day,component,observed)
             return True
         links[str(key)] = page['id']
         actual = {prop['id']:prop for prop in page['properties'].values()}
@@ -292,6 +311,11 @@ class NotionTracker:
             body['in_trash'] = False
         if body:
             self.api('PATCH','/pages/'+page['id'],json=body)
+        if guard:
+            observed=snapshot(self.api('GET','/pages/'+page['id'])) if body else snapshot(page)
+            if observed!=desired:
+                raise RemoteError('Could not verify updated Notion record.')
+            projection.verified(store,day,component,observed)
         return bool(body)
 
     def sync(self, store, month, max_updates=None):
@@ -317,13 +341,32 @@ class NotionTracker:
                     with store.db:
                         store.set(CONFIG_KEY,config)
                     return False
-                updates += self.upsert(database,key,values,current.get(key))
+                component=f'notion_db:{dataset}:{key}'
+                prior=store.db.execute('SELECT day FROM projection_state WHERE component=? LIMIT 1',(component,)).fetchone()
+                day=prior[0] if prior else values['date']
+                updates += self.upsert(database,key,values,current.get(key),guard=(store,day,component))
             if dataset=='entries':
                 for key,page in current.items():
                     if key not in desired and store.db.execute(
                         'SELECT 1 FROM ledger_trash WHERE entry_id=?',(key,)
                     ).fetchone() and not store.db.execute('SELECT 1 FROM entries WHERE id=?',(key,)).fetchone():
-                        self.api('PATCH','/pages/'+page['id'],json={'in_trash':True})
+                        component=f'notion_db:{dataset}:{key}'
+                        prior=store.db.execute('SELECT day FROM projection_state WHERE component=? LIMIT 1',(component,)).fetchone()
+                        day=prior[0] if prior else month+'-01'
+                        fields=database['fields']
+                        by_id={prop['id']:prop for prop in page['properties'].values()}
+                        values={name:scalar(by_id.get(field['id'],{})) for name,field in fields.items()}
+                        known=projection.get_state(store,day,component)['verified']
+                        if known:
+                            values={name:values.get(name) for name in known['values']}
+                        observed={'values':values,'archived':bool(page.get('in_trash') or page.get('archived'))}
+                        wanted={**observed,'archived':True}
+                        if projection.begin(store,day,component,observed,wanted):
+                            self.api('PATCH','/pages/'+page['id'],json={'in_trash':True})
+                            verified_page=self.api('GET','/pages/'+page['id'])
+                            if not (verified_page.get('in_trash') or verified_page.get('archived')):
+                                raise RemoteError('Could not verify archived Notion entry.')
+                            projection.verified(store,day,component,wanted)
             self.ensure_month_view(store,config,dataset,month,start,end)
             with store.db:
                 store.set(CONFIG_KEY,config)

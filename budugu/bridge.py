@@ -15,7 +15,10 @@ from .audio import MAX_AUDIO_BYTES, audio_upload, audio_duration
 from .clients import BudgetExceeded, OpenRouter, RemoteError, messages_with_current_time
 from .integrations import Connections
 from .ledger import dispatch
+from . import learning
 from .nutrition import calculate_portions, lookup_food_nutrition
+from .nutrition_cache import lookup as cached_food_lookup
+from pathlib import Path
 from .spend import openrouter_key_usage
 
 
@@ -47,13 +50,25 @@ class Bridge(ThreadingHTTPServer):
         except (ValueError,KeyError,TypeError) as exc:
             job.set_result({'error':str(exc)[:250]})
         except (RemoteError,requests.RequestException) as exc:
+            self.remember_failure(assistant,request,exc)
             error = str(exc) if isinstance(exc,RemoteError) else 'Google Sheets could not be reached.'
             job.set_result({'error':error})
-        except Exception:
+        except Exception as exc:
+            self.remember_failure(assistant,request,exc)
             log.exception('Ledger action failed.')
             job.set_result({'error':'The tracker could not complete this action.'})
         else:
             job.set_result({'data':response})
+
+    @staticmethod
+    def remember_failure(assistant,request,error):
+        method=request.get('method','unknown')
+        # Retain only structured, redacted evidence of an unexpected failure.
+        try:
+            with assistant.db:
+                learning.failure(assistant.store,{'name':f'Ledger {method}','evidence':type(error).__name__},datetime.now(ZONE))
+        except Exception:
+            log.warning('Could not retain tracker failure evidence.')
 
     def start(self):
         Thread(target=self.serve_forever,daemon=True).start()
@@ -171,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if body.get('method')=='lookup_food_nutrition':
             try:
-                self.send_json(200,{'data':lookup_food_nutrition(body.get('food'))})
+                self.send_json(200,{'data':cached_food_lookup(Path(self.server.budget_path).parent/'nutrition-cache.sqlite',body.get('food'),lambda food:lookup_food_nutrition(food,cached=False),body.get('refresh') is True)})
             except (ValueError,RemoteError) as exc:
                 self.send_json(200,{'error':str(exc)})
             return

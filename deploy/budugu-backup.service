@@ -1,0 +1,14 @@
+[Unit]
+Description=Encrypted Budugu instance backup
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+EnvironmentFile=/etc/budugu/backup.env
+Environment=BUDUGU_TIMEZONE=Asia/Kolkata
+ExecStart=/opt/budugu/backup-instance.sh
+TimeoutStartSec=1800
+Nice=10
+ExecStartPost=/bin/sh -c 'if getent group budugu-backup-export >/dev/null; then /opt/budugu/backup-export-permissions.sh; fi'

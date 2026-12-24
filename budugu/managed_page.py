@@ -3,6 +3,8 @@ import json
 from datetime import date
 
 from .clients import RemoteError
+from . import projection
+from .notion_blocks import numeric_amount
 from .notion_blocks import (
     DAILY_HEADERS, NUTRITION_HEADERS, NUTRITION_SUMMARY_HEADERS, GARMIN_HEADERS, SUMMARY_HEADERS,
     extra_daily_values, block_batch, cell_colors, daily_row,
@@ -14,6 +16,17 @@ from .notion_blocks import (
 LEGACY_MEAL_HEADERS = ['Meal','Calories (kcal)','Protein (g)','Carbs (g)','Fat (g)']
 MEAL_HEADERS = [*LEGACY_MEAL_HEADERS,'Fiber (g)']
 NOTE_PREFIX = 'Activity and notes'
+MEAL_HEADER_VARIANTS = (MEAL_HEADERS, ['Meal','kcal',*MEAL_HEADERS[2:]])
+
+
+def equivalent_meals(actual,desired):
+    if not actual or len(actual)!=len(desired):
+        return False
+    def norm(rows):
+        return [(' '.join(row[0].casefold().split()),*[numeric_amount(value,'kcal' if i==0 else 'g') if value else None
+                     for i,value in enumerate(row[1:])]) for row in rows[1:]]
+    return norm(actual)==norm(desired)
+
 
 
 class ManagedPage:
@@ -86,35 +99,55 @@ class ManagedPage:
         children = list(self.notion.paginate('GET','/blocks/'+toggle+'/children'))
         note = next((b for b in children if b['type']=='paragraph'
                      and plain_text(b['paragraph']['rich_text']).startswith(NOTE_PREFIX)),None)
-        if note:
-            if plain_text(note['paragraph']['rich_text'])!=text:
+        observed_note = plain_text(note['paragraph']['rich_text']) if note else None
+        if (note or notes) and projection.begin(store,day,'notes',observed_note,text):
+            if note and observed_note!=text:
                 self.notion.api('PATCH','/blocks/'+note['id'],json={'paragraph':block_batch([{'type':'paragraph','text':text}])[0]['paragraph']})
-        elif notes:
-            self.append(toggle,[{'type':'paragraph','text':text}],{'type':'start'})
+            elif not note:
+                self.append(toggle,[{'type':'paragraph','text':text}],{'type':'start'})
+            readback = list(self.notion.paginate('GET','/blocks/'+toggle+'/children'))
+            if not any(b['type']=='paragraph' and plain_text(b['paragraph']['rich_text'])==text for b in readback):
+                raise RemoteError('Could not verify managed notes.')
+            projection.verified(store,day,'notes',text)
         previous = None
         current = None
         for child in children:
             if child['type']=='table' and child['table']['table_width'] in (len(MEAL_HEADERS),len(LEGACY_MEAL_HEADERS)):
                 rows = self.page.table_rows(child['id'])
-                if rows and rows[0][1]==MEAL_HEADERS:
+                if rows and rows[0][1] in MEAL_HEADER_VARIANTS:
+                    if current:
+                        raise RemoteError('Multiple managed meal tables found.')
                     current = (child['id'],rows)
                 elif rows and rows[0][1]==LEGACY_MEAL_HEADERS:
                     previous = child['id']
+        actual = [r[1] for r in current[1]] if current else None
+        if current:
+            meal_rows[0] = actual[0]
+        legacy_equivalent = False
+        if previous and not current:
+            actual = [r[1] for r in self.page.table_rows(previous)]
+            legacy_equivalent = equivalent_meals([r+[''] for r in actual],
+                                                  [r[:5]+[''] for r in meal_rows])
+        if not current and not meals and not previous:
+            return
+        if not projection.begin(store,day,'meals',actual,meal_rows,
+                                equivalent=legacy_equivalent or equivalent_meals(actual,meal_rows)):
+            return
         if current:
             table,rows = current
-            if [row[1] for row in rows]!=meal_rows:
+            if actual!=meal_rows:
                 self.sync_rows(table,rows,meal_rows)
-        elif meals or previous:
+        else:
             result = self.append(toggle,[{'type':'table','rows':meal_rows}],
                                  {'type':'after_block','after_block':{'id':previous}} if previous else None)
-            if previous:
-                table = next((b['id'] for b in result.get('results',[]) if b['type']=='table'),None)
-                if not table:
-                    raise RemoteError('Could not locate the updated meal table.')
+            table = next((b['id'] for b in result.get('results',[]) if b['type']=='table'),None)
+            if not table:
+                raise RemoteError('Could not locate the created meal table.')
+        observed = [r[1] for r in self.page.table_rows(table)]
+        if observed!=meal_rows:
+            raise RemoteError('Could not verify the meal table.')
+        projection.verified(store,day,'meals',observed)
         if previous:
-            verified = self.page.table_rows(table)
-            if [row[1] for row in verified]!=meal_rows:
-                raise RemoteError('Could not verify the widened meal table.')
             self.notion.api('DELETE','/blocks/'+previous)
 
     def render(self,store,day):
@@ -146,13 +179,17 @@ class ManagedPage:
         if len(rows)!=2:
             raise RemoteError(f'The daily summary for {day} needs one data row.')
         cells = self.summary_cells(store,day,headers,row,rows[1][2])
-        if rows[1][1]!=row or cell_colors(rows[1][2])!=cell_colors(cells):
-            self.notion.api('PATCH','/blocks/'+rows[1][0],json={'table_row':{'cells':cells}})
-        if previous:
-            verified = self.page.table_rows(block['id'])
-            if [r[1] for r in verified]!=[headers,row]:
+        actual_summary = [r[1] for r in rows]
+        desired_summary = [headers,row]
+        if projection.begin(store,day,'summary',actual_summary,desired_summary):
+            if rows[1][1]!=row or cell_colors(rows[1][2])!=cell_colors(cells):
+                self.notion.api('PATCH','/blocks/'+rows[1][0],json={'table_row':{'cells':cells}})
+            observed = [r[1] for r in self.page.table_rows(block['id'])]
+            if observed!=desired_summary:
                 raise RemoteError('Could not verify the updated summary layout.')
-            self.notion.api('DELETE','/blocks/'+previous['id'])
+            projection.verified(store,day,'summary',observed)
+            if previous:
+                self.notion.api('DELETE','/blocks/'+previous['id'])
         toggle = next((b for b in section if b['type']=='toggle'
                        and plain_text(b['toggle']['rich_text'])=='Notes'),None)
         if toggle is None:

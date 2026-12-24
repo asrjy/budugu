@@ -7,6 +7,7 @@ from budugu.garmin import GarminPageSync
 from budugu.notion import rich_text
 from budugu.notion_blocks import DAILY_HEADERS, plain_text, table_cells
 from budugu.store import Store
+from budugu.meal_days import set_skipped
 from budugu.weekly import WeeklySummarySync, latest_closed_week, weekly_rows
 
 
@@ -21,6 +22,10 @@ class WeeklySummaryTests(unittest.TestCase):
         store = Store(':memory:')
         self.addCleanup(store.db.close)
         store.db.execute('INSERT INTO memory(key,value) VALUES (?,?)',('protein target','100 g'))
+        for day,kcal,protein in (('2026-12-16',2000,100),('2026-12-17',2700,80)):
+            for slot in ('breakfast','lunch','dinner'):
+                store.add(day,'meal',{'name':slot,'kcal':kcal if slot=='breakfast' else 0,
+                    'protein':protein if slot=='breakfast' else 0,'carbs':60,'fat':8,'slot':slot})
         days = {
             '2026-12-16':{'Calories Intake':'2000 kcal','Total Burn (kcal)':'2500','Protein (g)':'100 g'},
             '2026-12-17':{'Calories Intake':'2700 kcal','Total Burn (kcal)':'2500','Protein (g)':'80 g'},
@@ -38,7 +43,7 @@ class WeeklySummaryTests(unittest.TestCase):
         self.assertEqual(values['Protein goal days'],'1 / 2 recorded days · 100 g/day')
         self.assertEqual(values['Net calorie offset'],'-300 kcal (2 recorded days)')
         self.assertEqual(values['Nutrition days logged'],'2 / 7 days')
-        self.assertEqual(values['Active rest days'],'Awaiting your rule')
+        self.assertEqual(values['Active rest days'],'No data')
 
     def test_weekly_summary_stays_below_sunday_and_above_previous_saturday(self):
         store = Store(':memory:')

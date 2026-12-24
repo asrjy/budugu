@@ -2,6 +2,15 @@ import json
 from datetime import date, datetime, timedelta
 
 from .app import day_key, short
+from .history import read_history, restore_change, run_once
+from .meal_days import resolution, set_skipped
+from .projection import conflicts, restore_projection
+from . import personal, learning
+from .trends import compare as compare_trends
+from .recovery import read as read_recovery
+from .commands import render as render_command
+from .health import status as health_status, record as health_record
+import os
 from .notion_blocks import page_blocks
 from .workbook_layout import workbook_layout
 
@@ -27,7 +36,7 @@ def read_entries(assistant, start, end, now):
             meal = json.loads(row['body'])
             pending.append({'draft_id':row['id'],'name':meal['name'],'kcal':meal['kcal']})
         daily.append({'day':day,'entries':entries,'meal_totals':assistant.store.totals(day),
-                      'meal_drafts':pending})
+                      'meal_drafts':pending,'nutrition_status':resolution(assistant.store,day,now.date().isoformat())})
     return {'time_zone':str(now.tzinfo),'days':daily}
 
 
@@ -42,6 +51,8 @@ def read_settings(assistant, now):
             'legacy_sheet_url':f'https://docs.google.com/spreadsheets/d/{assistant.spreadsheet_id}/edit' if assistant.spreadsheet_id else None,
             'notion_layout':assistant.store.get('notion_tracker',{}).get('layout'),
             'trackers':[dict(row) for row in assistant.store.trackers()],'memory':memories,'reminders':reminders,
+            'learned_preferences':personal.find(assistant.store,'preference','active',limit=50),
+            'meal_checkin_schedule':assistant.store.get('meal_checkin_schedule',{}),
             'meal_logging':assistant.store.get('meal_logging','auto'),'last_checkin':assistant.store.get('last_checkin'),
             'checkins':{'enabled':assistant.store.get('checkins_enabled',True),'random_window':window,
                         'evening':assistant.store.get('evening','21:00')}}
@@ -99,6 +110,43 @@ def run_action(assistant, operation, now):
         if 'day' in operation and operation['day']!=operation['date']:
             raise ValueError('The day and date disagree. Supply the intended YYYY-MM-DD day.')
         operation = {**operation,'day':operation['date']}
+    if kind=='learn_preference':
+        evidence_id=assistant.db.execute('SELECT operation_key FROM change_context WHERE id=1').fetchone()[0]
+        return learning.preference(assistant.store,operation,now,operation.get('evidence_id') or evidence_id)
+    if kind=='observe_workflow':
+        evidence_id=assistant.db.execute('SELECT operation_key FROM change_context WHERE id=1').fetchone()[0]
+        return learning.observe_workflow(assistant.store,operation,now,operation.get('evidence_id') or evidence_id)
+    if kind=='forget_learning':
+        return learning.forget(assistant.store,operation['id'],now)
+    if kind=='validate_workflow':
+        return learning.validate_workflow(assistant.store,operation['id'],now)
+    if kind=='execute_workflow':
+        return learning.execute(assistant,operation['id'],operation.get('inputs',{}),now)
+    if kind=='record_failure':
+        return learning.failure(assistant.store,operation,now)
+    if kind=='record_save':
+        return personal.save(assistant.store,operation['kind'],operation['title'],operation['body'],now,operation.get('id'),operation.get('status'))
+    if kind=='record_transition':
+        return personal.transition(assistant.store,operation['id'],operation['status'],now,operation.get('confirmed') is True)
+    if kind=='record_delete':
+        return personal.remove(assistant.store,operation['id'])
+    if kind=='meal_checkin_schedule':
+        from datetime import time
+        schedule=operation['schedule']
+        if not isinstance(schedule,dict) or any(slot not in ('breakfast','lunch','dinner') for slot in schedule):
+            raise ValueError('Choose valid meal slots and times.')
+        for at in schedule.values():
+            if time.fromisoformat(at).tzinfo is not None:
+                raise ValueError('Use local schedule times.')
+        assistant.store.set('meal_checkin_schedule',schedule)
+        return {'schedule':schedule}
+    if kind=='meal_skip':
+        return set_skipped(assistant.store,day_key(operation.get('day',now.date().isoformat())),
+                           operation['slot'],operation.get('skipped',True) is True)
+    if kind=='restore_projection':
+        return restore_projection(assistant.store,day_key(operation['day']),operation['component'])
+    if kind=='undo_change':
+        return restore_change(assistant.store,operation.get('history_id'),operation.get('expected_latest_id'))
     if kind=='move_entry':
         return move_entry(assistant.store,int(operation['entry_id']),operation['day'])
     if kind in ('delete_entry','restore_entry'):
@@ -131,6 +179,8 @@ def run_action(assistant, operation, now):
 
 def dispatch(assistant, request, now, workbook=None, notion=None):
     method = request['method']
+    if method=='command':
+        return {'message':render_command(assistant,request['command'],now,request.get('operation_id'))}
     if method=='refresh_garmin':
         return {'message':assistant.refresh_garmin(now)}
     if method=='read_entries':
@@ -140,8 +190,33 @@ def dispatch(assistant, request, now, workbook=None, notion=None):
     if method=='list_deleted':
         rows = assistant.db.execute('SELECT * FROM ledger_trash ORDER BY entry_id DESC LIMIT 30')
         return [{'entry_id':r['entry_id'],'day':r['day'],'label':entry_label(r)} for r in rows]
+    if method=='refresh_recovery':
+        if not getattr(assistant,'recovery_refresh',None):
+            raise ValueError('Garmin recovery import is unavailable.')
+        assistant.recovery_refresh(now)
+        return {'message':'Garmin recovery refresh attempted. Read recovery readings for available data.'}
+    if method=='recovery_readings':
+        return read_recovery(assistant.store,day_key(request['start']),day_key(request['end']))
+    if method=='trend_analysis':
+        return compare_trends(assistant.store,request['start'],request['end'],request.get('metrics'))
+    if method=='record_search':
+        return personal.find(assistant.store,request.get('kind') or None,request.get('status') or None,request.get('query',''),request.get('limit',30))
+    if method=='goal_progress':
+        return [personal.goal_progress(assistant.store,item,now) for item in personal.find(assistant.store,'goal','active',limit=100)]
+    if method=='food_estimate':
+        return personal.food_estimate(assistant.store,request['id'],request['amount'],request['unit'])
+    if method=='health_status':
+        return health_status(assistant.store,now,os.environ.get('BUDUGU_BACKUP_STATUS'))
+    if method=='health_report':
+        health_record(assistant.store,short(request['name'],100),request['healthy'] is True,short(request['detail'],300),critical=request.get('critical') is True)
+        return {'recorded':True}
+    if method=='projection_conflicts':
+        return conflicts(assistant.store)
+    if method=='read_history':
+        return read_history(assistant.store,request.get('limit',20),request.get('entity'),request.get('key'))
     if method=='apply_action':
-        return run_action(assistant,request['action'],now)
+        return run_once(assistant.db,request.get('operation_id'),request['action'],
+                        lambda: run_action(assistant,request['action'],now))
     if method in ('notion_layout','notion_records','notion_page_blocks'):
         if notion is None:
             raise ValueError('Notion is not configured for this tracker.')

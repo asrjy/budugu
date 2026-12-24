@@ -23,6 +23,12 @@ from .weekly import WeeklySummarySync
 from .sheets import Workbook
 from .notion import NotionTracker, CONFIG_KEY
 from .store import Store
+from .history import run_once
+from .personal import tick as tick_personal
+from .budget_forecast import check as check_budget
+from .recovery import RecoverySync
+from .meal_days import checkins as meal_checkins
+from .health import check as check_health
 
 
 log = logging.getLogger('budugu')
@@ -108,6 +114,8 @@ def run():
         bridge.start()
     connections = bridge.connections if bridge else Connections(os.environ.get('CREDENTIALS_DIRECTORY'))
     garmin = GarminSync(connections,store,datetime.now(ZONE))
+    recovery = RecoverySync(connections)
+    assistant.recovery_refresh = lambda now: recovery.tick(store,now,force=True)
     if notion:
         garmin_page = GarminPageSync(notion,garmin)
         weekly = WeeklySummarySync(notion,garmin,garmin_page)
@@ -131,9 +139,21 @@ def run():
     if bridge:
         log.info('Tracker worker ready for Hermes.')
     sync_after = 0
+    projection_audit_after = 0
+    projection_audit_index = 0
     sync_retry = 5
     outgoing_after = 0
     outgoing_retry = 5
+    health_after = 0
+    personal_after = 0
+    budget_after = 0
+    def retry_sync():
+        nonlocal sync_after
+        sync_after = 0
+        for component in (garmin,garmin_page,weekly):
+            if component:
+                component.retry_after = 0
+    assistant.retry_sync = retry_sync
     while running:
         now = datetime.now(ZONE)
         month = now.strftime('%Y-%m')
@@ -142,14 +162,31 @@ def run():
             if month not in months:
                 store.touch(month)
             assistant.scheduled(now)
+            if time.monotonic()>=personal_after:
+                tick_personal(store,now)
+                meal_checkins(store,now)
+                personal_after = time.monotonic()+30
+            if time.monotonic()>=budget_after:
+                check_budget(store,model,now)
+                budget_after = time.monotonic()+3600
+            if time.monotonic()>=health_after:
+                check_health(store,now,os.environ.get("BUDUGU_BACKUP_STATUS"))
+                health_after = time.monotonic()+60
             store.db.execute("DELETE FROM pending WHERE created < datetime('now','-7 days')")
         if garmin:
             garmin.tick(store,now)
+        recovery.tick(store,now)
         if garmin_page:
             garmin_page.tick(store)
         if weekly:
             weekly.tick(store,now)
         if (notion or workbook) and time.monotonic()>=sync_after and not (garmin_page and garmin_page.uses_blocks(store)):
+            if time.monotonic()>=projection_audit_after:
+                with store.db:
+                    months=store.get('months',[]) or [month]
+                    store.touch(months[projection_audit_index%len(months)])
+                projection_audit_index+=1
+                projection_audit_after=time.monotonic()+1800
             dirty = store.db.execute('SELECT month FROM dirty_months ORDER BY month LIMIT 1').fetchone()
             if dirty:
                 pending_month = dirty['month']
@@ -206,7 +243,8 @@ def run():
             offset = update['update_id']+1
             try:
                 with store.db:
-                    assistant.update(update,datetime.now(ZONE))
+                    run_once(store.db,f"telegram:{update['update_id']}",update,
+                             lambda: assistant.update(update,datetime.now(ZONE)))
                     store.set('offset',offset)
             except (BudgetExceeded,RemoteError,ValueError,KeyError,TypeError) as exc:
                 log.warning('Update failed: %s',type(exc).__name__)

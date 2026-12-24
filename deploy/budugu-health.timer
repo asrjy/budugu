@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Budugu service health periodically
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+Unit=budugu-health.service
+
+[Install]
+WantedBy=timers.target

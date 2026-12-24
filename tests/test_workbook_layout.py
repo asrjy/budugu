@@ -78,15 +78,28 @@ class WorkbookLayoutTests(unittest.TestCase):
     def test_sync_records_managed_columns_atomically_with_values(self):
         config = self.request('preview',layout=LAYOUT)['layout']
         self.store.set(SETTING,config)
+        live_rows=[]
+        def api(method,path=None,**kwargs):
+            nonlocal live_rows
+            if method=='POST':
+                for request in kwargs['json']['requests']:
+                    if 'updateCells' in request:
+                        live_rows=request['updateCells']['rows']
+                return {}
+            ranges=kwargs.get('params',{}).get('ranges','')
+            return {'sheets':[{'properties':{'title':MONTH},'data':[{'rowData':live_rows if isinstance(ranges,str) and '!A1:' in ranges else []}]}]}
+        self.workbook.api.side_effect=api
+        def last_post():
+            return next(call.kwargs['json']['requests'] for call in reversed(self.workbook.api.call_args_list) if call.args[0]=='POST')
         self.workbook.sync(self.store,MONTH)
-        requests = self.workbook.api.call_args.kwargs['json']['requests']
+        requests = last_post()
         wide = width_for(MONTH,config)
         self.assertEqual(requests[1]['updateCells']['range']['endColumnIndex'],wide)
         self.assertEqual(requests[-1]['createDeveloperMetadata']['developerMetadata']['metadataValue'],str(wide))
         self.tab['metadata'] = [{'metadataKey':WIDTH_METADATA,'metadataValue':str(wide),'metadataId':77}]
         self.store.set(SETTING,DEFAULT)
         self.workbook.sync(self.store,MONTH)
-        requests = self.workbook.api.call_args.kwargs['json']['requests']
+        requests = last_post()
         self.assertEqual(requests[1]['updateCells']['range']['endColumnIndex'],wide)
         self.assertEqual(len(requests[1]['updateCells']['rows'][0]['values']),6)
         self.assertEqual(requests[-1]['updateDeveloperMetadata']['developerMetadata'],{'metadataValue':'6'})

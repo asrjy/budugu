@@ -141,11 +141,21 @@ Garmin refreshes today's readings when relevant entries are logged, and checks c
 
 Choose `/garmin` from the Telegram command menu to pull today's latest Garmin readings immediately. Budugu saves the available measurements and updates the daily Notion page when configured. It reports whether the page was updated or synchronization is still queued. The command calls the worker directly and consumes zero AI tokens.
 
+## Everyday commands and personal records
+
+In Hermes mode the Telegram menu routes `/garmin`, `/today`, `/week`, `/spend`, `/status`, `/undo`, `/reminders`, `/sync`, `/goals` and `/commitments` directly to the worker. These commands need zero model inference. The standalone worker supports the corresponding commands.
+
+Meals can identify breakfast, lunch, dinner or snack; an explicit skipped meal resolves its slot. All three main slots must be logged or explicitly skipped for a day to count as complete. Weekly calorie deficit/surplus counts use completed nutrition days with available burn data. Partial intake remains visible. Managed projection sync preserves detected manual edits for review instead of silently replacing them. Use a typed ledger correction to import a verified manual change, or authorize restoring the ledger projection. History records retain exact previous and current values, and technical retries with the same operation identity return the original receipt.
+
+The personal-assistant skill adds persistent commitments, searchable knowledge, measurable and qualitative goals, and conditional automation drafts. A new scheduled rule is reviewed and approved before activation. Routine conditions and meal prompts run deterministically. Ask Budugu to change or pause a rule, review progress, or retrieve a saved reference.
+
+Verified food and recipe versions can be scaled without new paid research. USDA lookups have a persistent reference cache. Garmin's authorized sleep summaries, HRV and Body Battery readings are imported separately from the daily tracker layout. Trend comparisons require substantial data coverage and meaningful magnitude; missing days do not count as zero. Learned preferences retain evidence. Reusable typed workflows are tested using isolated fixtures before activation; previous versions and failures can be inspected through chat.
+
 ## Cost and models
 
 Budugu's default model is `deepseek/deepseek-v4.1-flash-1214` via OpenRouter. Voice transcription uses `openai/whisper-large-v3-turbo`. The relay supplies the live local clock, handles chat/vision/web-search calls, and meters model charges. Set `BUDUGU_MONTHLY_BUDGET_USD` to the amount you want the instance to allow each calendar month. The default is $8, leaving some headroom on a $10 credit balance.
 
-The relay records reservations and reported upstream costs in `budget.sqlite`, blocking additional paid requests when the configured allowance is exhausted. Actual provider charges, model availability and external hosting costs depend on your accounts. See [OpenRouter pricing](https://openrouter.ai/models). Deterministic ledger operations and worker reminders continue without paid inference. Use `/spend` in the standalone bot. The provider dashboard also shows actual account usage. The cap governs calls through the Budugu relay.
+The relay records reservations and reported upstream costs in `budget.sqlite`, blocking additional paid requests when the configured allowance is exhausted. Actual provider charges, model availability and external hosting costs depend on your accounts. See [OpenRouter pricing](https://openrouter.ai/models). Deterministic ledger operations and worker reminders continue without paid inference. Use `/spend` in either Telegram mode. The provider dashboard also shows actual account usage. The cap governs calls through the Budugu relay. Local forecasts and 75%/90% allowance alerts need no paid inference. The configured primary model remains responsible for substantive reasoning. The optional catalog check in `scripts/check_model_routing.py` screens cheaper structured-output models by actual pricing before any quality evaluation. An alternate route remains disabled without a demonstrated correctness and cost benefit.
 
 In Hermes mode, ask Budugu how much the OpenRouter key has spent. The `get_openrouter_usage` tool retrieves provider-reported dollar totals for the current UTC day, week and month without using inference to perform the lookup. Daily and monthly periods differ from the tracker time zone when it is outside UTC. The bundled `daily_token_report.py` script can also be scheduled as a Hermes no-agent job to report token statistics, billed spend and the key's remaining allowance. It uses the private relay and does not need the upstream key in the agent profile. [OpenRouter usage and limits](https://openrouter.ai/docs/api_reference/limits).
 
@@ -381,10 +391,34 @@ To take the instance offline, run `sudo systemctl disable --now budugu-alex.serv
 
 By default, `.budugu-state/` contains `state.sqlite` (entries, settings, reminders, memory, sync work and outbox), `budget.sqlite`, and `hermes/` (agent sessions, skills, schedules, workspace and private relay key). The two processes share local state through the authenticated bridge. An agent terminal can access files available to its OS account, so filesystem permissions matter.
 
-- **Backups** — stop the service and back up the entire private state directory, environment configuration and external credential files. Use SQLite's online backup API if the database must stay active.
+- **Backups** — `python -m budugu.backup create` snapshots explicitly selected state, profile, configuration and credential files, uses SQLite's online backup API for live databases, verifies a manifest, and encrypts with a GPG public key before publication. Keep the decryption key on a separate recovery machine. Use a dedicated backup directory and, optionally, a configured rclone Drive subfolder. The archive retention policy keeps seven daily, four weekly and three monthly recovery points. Use an external scheduler for daily capture and a separate machine for monthly isolated restoration. Linux service examples are in `deploy/budugu-backup.service` and `deploy/budugu-backup.timer`; adjust the paths in `deploy/backup-instance.sh` to your own instance.
 - **Updates** — stop the service, run `git pull`, activate the virtual environment, run `python -m pip install -e .`, and start the service. Existing profile skills and SOUL are preserved by the portable setup.
 - **Troubleshooting** — use `budugu check` while stopped. For a 409 Telegram error, stop the other poller. For missing tracker data, check that the integration is connected to the page or spreadsheet, then review the worker output. Failed sync work is retained for retries.
 - **Reconfiguration** — keep the same state directory when restarting your own bot. Use a new directory for a different owner. Protect your `.env`, service-account JSON, database and Hermes profile.
+
+### Encrypted backup example
+
+Import your recovery machine's public key into a dedicated GPG keyring on the host. Supply all external configuration or credential files and any separately configured profile or budget database as additional source paths. Keep the output directory outside the selected sources.
+
+```sh
+python -m budugu.backup create \
+  --source state=/absolute/path/to/.budugu-state \
+  --source config=/absolute/path/to/.env \
+  --output-dir /absolute/path/to/encrypted-backups \
+  --gpg-home /absolute/path/to/public-keyring \
+  --recipient RECOVERY_PUBLIC_KEY_FINGERPRINT
+```
+
+An optional `--remote drive:Budugu-backups --rclone-config /private/rclone.conf` uploads and verifies the encrypted archive. When a direct Drive connection is unavailable, the restricted backup-export example and `scripts/drive_backup_sync.py` support transfer through a machine running Google Drive desktop. This arrangement transfers when that machine is online. The SSH exporter can list and fetch encrypted archives only.
+
+On the independent recovery machine, restore to a **new, isolated** directory and verify the resulting SQLite databases and file manifests. Do not start a second poller or execute restored schedules against live integrations.
+
+```sh
+python -m budugu.backup restore /path/to/encrypted-backup.tar.gz.gpg \
+  /path/to/new-isolated-restore --gpg-home /path/to/private-recovery-keyring
+```
+
+The legacy Linux `budugu-health` timer can monitor service state, backup status and enabled Hermes jobs. Portable instances report tracker queues and recovery integration failures through the worker.
 
 ## Development and architecture
 
