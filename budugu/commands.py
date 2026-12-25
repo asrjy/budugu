@@ -16,12 +16,12 @@ from .notes import format_note
 COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','money')
 
 
-def render(assistant, command, now, operation_id=None):
+def render(assistant, command, now, operation_id=None, args=''):
     store=assistant.store
     day=now.date()
     if command=='money':
         from .money import render as money_summary
-        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'))
+        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'), args)
     if command=='today':
         key=day.isoformat()
         result=resolution(store,key,key)

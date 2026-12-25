@@ -1,44 +1,91 @@
-"""Read aggregate Fold spending snapshots and queue the daily report."""
+"""Read Fold aggregate snapshots and queue the midnight report."""
 import json
 import os
-from datetime import datetime, time, timedelta
+import re
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
 SOURCES = {'bank': 'Bank accounts', 'credit_card': 'Credit cards'}
+USAGE = 'Use /money, /money yesterday, /money week, /money month, /money YYYY-MM-DD, or /money YYYY-MM-DD to YYYY-MM-DD.'
 
 
-def render(now, snapshot_path):
+def period(today, query):
+    query = query.strip().lower()
+    if query in ('', 'today'):
+        return today, today, 'today'
+    if query == 'yesterday':
+        day = today - timedelta(days=1)
+        return day, day, 'yesterday'
+    if query == 'week':
+        return today - timedelta(days=today.weekday()), today, 'this week'
+    if query == 'month':
+        return today.replace(day=1), today, 'this month'
+    match = re.fullmatch(r'(\d{4}-\d{2}-\d{2})(?:\s+(?:to\s+)?(\d{4}-\d{2}-\d{2}))?', query)
+    if not match:
+        raise ValueError()
+    first = date.fromisoformat(match[1])
+    last = date.fromisoformat(match[2]) if match[2] else first
+    if not first <= last <= today or (last-first).days >= 366:
+        raise ValueError()
+    label = first.isoformat() if last == first else f'{first.isoformat()} to {last.isoformat()}'
+    return first, last, label
+
+
+def load(now, snapshot_path):
+    snapshot = json.loads(Path(snapshot_path).read_bytes())
+    checked = datetime.fromisoformat(snapshot['checked'])
+    if checked.tzinfo is None or not timedelta(0) <= now - checked <= timedelta(minutes=45):
+        raise ValueError()
+    return checked.astimezone(now.tzinfo), snapshot
+
+
+def render(now, snapshot_path, query='', *, closed=False):
+    try:
+        first, last, label = period(now.date(), query)
+    except ValueError:
+        return USAGE
     if not snapshot_path:
         return 'Fold spending is not connected.'
     try:
-        snapshot = json.loads(Path(snapshot_path).read_bytes())
-        checked = datetime.fromisoformat(snapshot['checked'])
-        if checked.tzinfo is None:
+        checked, snapshot = load(now, snapshot_path)
+        if checked.date() < last or (closed and checked.date() <= last):
             raise ValueError()
-        if checked.astimezone(now.tzinfo).date() != now.date() or not timedelta(0) <= now - checked <= timedelta(minutes=45):
-            return 'Today’s Fold spending data is unavailable or out of date.'
-        totals = {key: snapshot['paisa'][key] for key in SOURCES}
-        if any(type(value) is not int or value < 0 for value in totals.values()):
-            raise ValueError()
+        days = snapshot.get('days', {checked.date().isoformat(): snapshot.get('paisa')})
+        totals = dict.fromkeys(SOURCES, 0)
+        for i in range((last-first).days+1):
+            key = (first+timedelta(days=i)).isoformat()
+            if key not in days:
+                return f'Fold history does not cover every date in {label}.'
+            for source in SOURCES:
+                value = days[key][source]
+                if type(value) is not int or value < 0:
+                    raise ValueError()
+                totals[source] += value
     except (OSError, ValueError, KeyError, TypeError):
-        return 'Today’s Fold spending data is unavailable.'
+        return 'Fold spending data is unavailable or out of date.'
     total = sum(totals.values())
     if not total:
-        return 'No spending recorded today in Fold.'
-    lines = [f'Spent today · ₹{Decimal(total) / 100:,.2f}']
-    lines.extend(f'{label} · ₹{Decimal(totals[key]) / 100:,.2f}'
-                 for key, label in SOURCES.items() if totals[key])
-    lines.append(f'Fold-linked accounts only · as of {checked.astimezone(now.tzinfo):%H:%M}')
+        return f'No spending recorded in Fold for {label}.'
+    lines = [f'Fold spending · {label} · ₹{Decimal(total) / 100:,.2f}']
+    lines.extend(f'{name} · ₹{Decimal(totals[key]) / 100:,.2f}'
+                 for key, name in SOURCES.items() if totals[key])
+    lines.append(f'Fold-linked accounts only · as of {checked:%d %b %H:%M}')
     return '\n'.join(lines)
 
 
 def daily_report(store, now):
     snapshot = os.environ.get('BUDUGU_FOLD_SNAPSHOT')
-    day = now.date().isoformat()
-    if not snapshot or not store.get('owner') or store.get('fold_report_day') == day:
+    today = now.date().isoformat()
+    if not snapshot or not store.get('owner') or store.get('fold_midnight_report_day') == today or now.hour != 0:
         return
-    if now.time() < time.fromisoformat(os.environ.get('BUDUGU_FOLD_REPORT_TIME', '23:45')):
+    try:
+        checked, data = load(now, snapshot)
+        yesterday = (now.date()-timedelta(days=1)).isoformat()
+        ready = checked.date() == now.date() and yesterday in data.get('days', {})
+    except (OSError, ValueError, TypeError, KeyError):
+        ready = False
+    if not ready and now.minute < 5:
         return
-    store.say(render(now, snapshot))
-    store.set('fold_report_day', day)
+    store.say(render(now, snapshot, 'yesterday', closed=True))
+    store.set('fold_midnight_report_day', today)

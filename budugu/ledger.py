@@ -185,7 +185,7 @@ def dispatch(assistant, request, now, workbook=None, notion=None):
         from .miniapp_data import dispatch_dashboard
         return dispatch_dashboard(assistant,request,now)
     if method=='command':
-        return {'message':render_command(assistant,request['command'],now,request.get('operation_id'))}
+        return {'message':render_command(assistant,request['command'],now,request.get('operation_id'),request.get('args',''))}
     if method=='refresh_garmin':
         return {'message':assistant.refresh_garmin(now)}
     if method=='read_entries':

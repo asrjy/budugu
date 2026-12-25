@@ -27,12 +27,14 @@ def owner_message(message):
     return str(message.chat.id)==sender and sender in allowed and (not owner or sender==owner)
 
 
-def request_command(command,operation_id=None):
+def request_command(command,operation_id=None,args=''):
     try:
         home = Path(os.environ.get('HERMES_HOME',Path.home()))
         secret = (home/'bridge.key').read_text().strip()
         url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
         payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
+        if command=='money':
+            payload['args'] = args
         request = Request(url+'/ledger',data=json.dumps(payload).encode(),
                           headers={'Content-Type':'application/json','Authorization':'Bearer '+secret})
         with urlopen(request,timeout=55) as response:
@@ -80,7 +82,7 @@ async def deterministic_command(update,context):
     if owner_message(message):
         command=message.text.split()[0].split('@')[0][1:].lower()
         operation_id=f'telegram-command:{getattr(update,"update_id",message.message_id)}:{command}'
-        result=await asyncio.to_thread(request_command,command,operation_id)
+        result=await asyncio.to_thread(request_command,command,operation_id,message.text.partition(' ')[2])
         try:
             for offset in range(0,len(result),3900):
                 await message.reply_text(result[offset:offset+3900])

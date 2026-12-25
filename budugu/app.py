@@ -123,7 +123,7 @@ class Assistant:
             self.today(today)
             return
         if command[1:] in COMMANDS:
-            self.store.say(render(self,command[1:],now))
+            self.store.say(render(self,command[1:],now,args=args if command=='/money' else ''))
             return
         if command in ('/start','/help'):
             self.store.say(HELP)

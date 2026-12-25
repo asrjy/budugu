@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -51,11 +52,14 @@ async def call_fold_tool(client, name, arguments):
 INDIA = ZoneInfo('Asia/Kolkata')
 
 
-async def snapshot(now):
+async def snapshot(now, previous=None):
     day = now.date()
-    totals = {'bank': 0, 'credit_card': 0}
-    filters = {'sources': list(totals), 'type': 'debit', 'exclude_non_cashflow': True,
-               'limit': 100, 'start_date': (day - timedelta(days=1)).isoformat(),
+    first = day - timedelta(days=6 if previous else 89)
+    sources = ('bank', 'credit_card')
+    days = { (first + timedelta(days=i)).isoformat(): dict.fromkeys(sources, 0)
+             for i in range((day-first).days+1) }
+    filters = {'sources': list(sources), 'type': 'debit', 'exclude_non_cashflow': True,
+               'limit': 100, 'start_date': (first - timedelta(days=1)).isoformat(),
                'end_date': (day + timedelta(days=1)).isoformat()}
     ids, cursors = set(), set()
     async with Client(SERVER_URL, auth=fold_auth()) as client:
@@ -67,12 +71,13 @@ async def snapshot(now):
                 stamp = datetime.fromisoformat(row['date'])
                 if stamp.tzinfo is None:
                     raise ValueError('Missing transaction time zone')
-                if stamp.astimezone(INDIA).date() != day or row['type'].lower() != 'debit':
+                local_day = stamp.astimezone(INDIA).date().isoformat()
+                if local_day not in days or row['type'].lower() != 'debit':
                     continue
                 if row['currency'].upper() != 'INR':
                     raise ValueError('Unsupported currency')
                 amount = Decimal(str(row['amount']))
-                totals[row['source']] += int((abs(amount) * 100).quantize(Decimal('1')))
+                days[local_day][row['source'].lower()] += int((abs(amount) * 100).quantize(Decimal('1')))
                 ids.add(row['id'])
             cursor = page['next_cursor']
             if not cursor:
@@ -81,11 +86,27 @@ async def snapshot(now):
                 raise ValueError('Repeated Fold page')
             cursors.add(cursor)
             filters['cursor'] = cursor
-    return {'checked': now.astimezone(UTC).isoformat(), 'paisa': totals}
+    cutoff = (day-timedelta(days=365)).isoformat()
+    retained = {key: value for key,value in (previous or {}).items() if cutoff <= key < first.isoformat()}
+    return {'checked': now.astimezone(UTC).isoformat(), 'paisa': days[day.isoformat()], 'days': {**retained, **days}}
 
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA)), timeout=300 if "--authorize" in sys.argv else 40))))
+        filename = os.environ.get('BUDUGU_FOLD_OUTPUT')
+        previous = None
+        if filename and Path(filename).is_file():
+            previous = json.loads(Path(filename).read_bytes()).get('days')
+        result = asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA), previous),
+                                              timeout=300 if '--authorize' in sys.argv else 40))
+        payload = json.dumps(result)
+        if filename:
+            with tempfile.NamedTemporaryFile(dir=Path(filename).parent, mode='w', delete=False) as target:
+                target.write(payload)
+                target.flush()
+                os.fchmod(target.fileno(), 0o640)
+                os.replace(target.name, filename)
+        else:
+            print(payload)
     except Exception:
         sys.exit('Fold snapshot refresh failed.')
