@@ -53,6 +53,7 @@ def render(now, snapshot_path, query='', *, closed=False):
             raise ValueError()
         days = snapshot.get('days', {checked.date().isoformat(): snapshot.get('paisa')})
         totals = dict.fromkeys(SOURCES, 0)
+        accounts = {source:{} for source in SOURCES}
         for i in range((last-first).days+1):
             key = (first+timedelta(days=i)).isoformat()
             if key not in days:
@@ -62,14 +63,27 @@ def render(now, snapshot_path, query='', *, closed=False):
                 if type(value) is not int or value < 0:
                     raise ValueError()
                 totals[source] += value
+                for name, amount in days[key].get('accounts', {}).get(source, {}).items():
+                    if type(amount) is not int or amount < 0:
+                        raise ValueError()
+                    accounts[source][name] = accounts[source].get(name, 0) + amount
     except (OSError, ValueError, KeyError, TypeError):
         return 'Fold spending data is unavailable or out of date.'
     total = sum(totals.values())
     if not total:
         return f'No spending recorded in Fold for {label}.'
     lines = [f'Fold spending · {label} · ₹{Decimal(total) / 100:,.2f}']
-    lines.extend(f'{name} · ₹{Decimal(totals[key]) / 100:,.2f}'
-                 for key, name in SOURCES.items() if totals[key])
+    for source, group in SOURCES.items():
+        if not totals[source]:
+            continue
+        named = accounts[source]
+        lines.append(f'{group} · ₹{Decimal(totals[source]) / 100:,.2f}')
+        for name, amount in sorted(named.items(), key=lambda item: (-item[1], item[0])):
+            if amount:
+                lines.append(f'  {name} · ₹{Decimal(amount) / 100:,.2f}')
+        remainder = totals[source] - sum(named.values())
+        if named and remainder > 0:
+            lines.append(f'  Account details unavailable · ₹{Decimal(remainder) / 100:,.2f}')
     lines.append(f'Fold-linked accounts only · as of {checked:%d %b %H:%M}')
     return '\n'.join(lines)
 

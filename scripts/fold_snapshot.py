@@ -56,13 +56,26 @@ async def snapshot(now, previous=None):
     day = now.date()
     first = day - timedelta(days=6 if previous else 89)
     sources = ('bank', 'credit_card')
-    days = { (first + timedelta(days=i)).isoformat(): dict.fromkeys(sources, 0)
+    days = { (first + timedelta(days=i)).isoformat(): {**dict.fromkeys(sources, 0), 'accounts': {source: {} for source in sources}}
              for i in range((day-first).days+1) }
     filters = {'sources': list(sources), 'type': 'debit', 'exclude_non_cashflow': True,
                'limit': 100, 'start_date': (first - timedelta(days=1)).isoformat(),
                'end_date': (day + timedelta(days=1)).isoformat()}
     ids, cursors = set(), set()
     async with Client(SERVER_URL, auth=fold_auth()) as client:
+        banks = (await call_fold_tool(client, 'list_bank_accounts', {}))['accounts'] or []
+        cards = (await call_fold_tool(client, 'list_credit_cards', {}))['credit_cards'] or []
+        names = {}
+        for source, rows, name_fields, mask in (
+            ('bank', banks, ('bank_name',), 'masked_number'),
+            ('credit_card', cards, ('issuer_name', 'card_name'), 'card_last_four'),
+        ):
+            for item in rows:
+                identity = item.get('id') or item.get('account_id')
+                name = ' '.join(dict.fromkeys(str(item.get(field) or '').strip() for field in name_fields)).strip()
+                suffix = str(item.get(mask) or '')[-4:]
+                if identity and name:
+                    names[source, identity] = name + (f' •{suffix}' if len(suffix) == 4 and suffix.isdecimal() else '')
         while True:
             page = await call_fold_tool(client, 'list_transactions', filters)
             for row in page['transactions'] or []:
@@ -77,7 +90,13 @@ async def snapshot(now, previous=None):
                 if row['currency'].upper() != 'INR':
                     raise ValueError('Unsupported currency')
                 amount = Decimal(str(row['amount']))
-                days[local_day][row['source'].lower()] += int((abs(amount) * 100).quantize(Decimal('1')))
+                source = row['source'].lower()
+                paisa = int((abs(amount) * 100).quantize(Decimal('1')))
+                days[local_day][source] += paisa
+                label = names.get((source, row['account_id']))
+                if label:
+                    breakdown = days[local_day]['accounts'][source]
+                    breakdown[label] = breakdown.get(label, 0) + paisa
                 ids.add(row['id'])
             cursor = page['next_cursor']
             if not cursor:
@@ -97,6 +116,8 @@ if __name__ == '__main__':
         previous = None
         if filename and Path(filename).is_file():
             previous = json.loads(Path(filename).read_bytes()).get('days')
+            if previous and not any('accounts' in day for day in previous.values()):
+                previous = None
         result = asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA), previous),
                                               timeout=300 if '--authorize' in sys.argv else 40))
         payload = json.dumps(result)
