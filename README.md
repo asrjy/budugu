@@ -482,3 +482,9 @@ The [interactive blueprint](docs/index.html) runs entirely in a browser from the
 | `docs/index.html` | Interactive ecosystem blueprint |
 
 Use the portable CLI for a fresh instance. The legacy deployment scripts are retained for deployments already using the earlier systemd arrangement.
+
+### Fold spending
+
+With `BUDUGU_FOLD_SNAPSHOT` set to a readable aggregate snapshot, `/money` reports today's Fold-linked bank and credit-card spending. The worker also queues it once daily at 23:45 local time by default. Set `BUDUGU_FOLD_REPORT_TIME` to change that time. Missing or stale snapshots are reported as unavailable.
+
+On the Mac, `uv run scripts/fold_snapshot.py` uses the existing Fold scripts and Keychain login. Set `BUDUGU_FOLD_SCRIPTS` to their parent directory if needed. The output contains only the fetch time and source totals in paisa. The exporter uses Fold's cash-flow exclusions and leaves out split children.

@@ -595,6 +595,8 @@ class Assistant:
                 self.db.execute('UPDATE reminders SET due=? WHERE id=?',(int(due.timestamp()),row['id']))
             else:
                 self.db.execute('DELETE FROM reminders WHERE id=?',(row['id'],))
+        from .money import daily_report
+        daily_report(self.store, now)
         self.checkin(now)
 
     def checkin(self,now):

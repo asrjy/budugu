@@ -13,12 +13,15 @@ from .budget_forecast import forecast
 from .notes import format_note
 
 
-COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments')
+COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','money')
 
 
 def render(assistant, command, now, operation_id=None):
     store=assistant.store
     day=now.date()
+    if command=='money':
+        from .money import render as money_summary
+        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'))
     if command=='today':
         key=day.isoformat()
         result=resolution(store,key,key)

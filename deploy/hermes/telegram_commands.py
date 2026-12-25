@@ -15,7 +15,7 @@ COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker
     ('spend','Actual AI spending and allowance'),('status','Budugu and integration health'),
     ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
     ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
-    ('commitments','Outstanding commitments'))
+    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'))
 
 
 def owner_message(message):
