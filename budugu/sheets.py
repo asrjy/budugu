@@ -8,6 +8,7 @@ from google.oauth2.service_account import Credentials
 
 from .clients import RemoteError
 from . import projection
+from .notes import format_note
 from .workbook_layout import DEFAULT, MONTH, SETTING, daily_rows, width_for
 
 
@@ -56,7 +57,7 @@ def month_rows(store, month, layout=None):
                 rows.append(('body', [archived[tracker_id]+' (archived)', value]))
         for row in items:
             if row['kind']=='note':
-                rows.append(('body',['Note',json.loads(row['body'])]))
+                rows.append(('body',['Note',format_note(json.loads(row['body']))]))
     return rows
 
 

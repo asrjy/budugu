@@ -10,6 +10,7 @@ from .personal import find, goal_progress
 from .spend import openrouter_key_usage
 from .clients import RemoteError
 from .budget_forecast import forecast
+from .notes import format_note
 
 
 COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments')
@@ -30,7 +31,7 @@ def render(assistant, command, now, operation_id=None):
             elif row['kind']=='track':
                 lines.append(f"{labels.get(row['tracker_id'],'Tracker')}: {value}")
             elif row['kind']=='note':
-                lines.append(str(value))
+                lines.append(format_note(value))
         totals=store.totals(key)
         pending=store.db.execute("SELECT count(*) FROM pending WHERE kind='meal' AND json_extract(body,'$.day')=?",(key,)).fetchone()[0]
         if pending:

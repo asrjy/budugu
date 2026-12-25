@@ -4,12 +4,13 @@ from datetime import date
 
 from .clients import RemoteError
 from . import projection
+from .notes import format_note
 from .notion_blocks import numeric_amount
 from .notion_blocks import (
     DAILY_HEADERS, NUTRITION_HEADERS, NUTRITION_SUMMARY_HEADERS, GARMIN_HEADERS, SUMMARY_HEADERS,
     extra_daily_values, block_batch, cell_colors, daily_row,
     daily_table_cells, heading_day, heading_week_end, page_section_position,
-    plain_text, protein_target, table_cells,
+    plain_text, protein_target, table_cells, timestamped_rich_text,
 )
 
 
@@ -90,7 +91,7 @@ class ManagedPage:
         for row in entries:
             value = json.loads(row['body'])
             if row['kind']=='note':
-                notes.append(str(value))
+                notes.append(format_note(value))
             elif row['kind']=='track' and row['tracker_id'] in tracker_labels:
                 label = tracker_labels[row['tracker_id']]
                 if not label.startswith('Garmin '):
@@ -102,7 +103,9 @@ class ManagedPage:
         observed_note = plain_text(note['paragraph']['rich_text']) if note else None
         if (note or notes) and projection.begin(store,day,'notes',observed_note,text):
             if note and observed_note!=text:
-                self.notion.api('PATCH','/blocks/'+note['id'],json={'paragraph':block_batch([{'type':'paragraph','text':text}])[0]['paragraph']})
+                rich = timestamped_rich_text(note['paragraph']['rich_text']) if format_note(observed_note)==text else None
+                paragraph = {'rich_text':rich} if rich else block_batch([{'type':'paragraph','text':text}])[0]['paragraph']
+                self.notion.api('PATCH','/blocks/'+note['id'],json={'paragraph':paragraph})
             elif not note:
                 self.append(toggle,[{'type':'paragraph','text':text}],{'type':'start'})
             readback = list(self.notion.paginate('GET','/blocks/'+toggle+'/children'))

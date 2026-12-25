@@ -9,6 +9,7 @@ from .projection import install as install_projection
 from .health import install as install_health
 from .recovery import install as install_recovery
 from .learning import install as install_learning
+from .notes import format_note
 
 
 def week_end_for_day(day):
@@ -112,6 +113,8 @@ class Store:
         return list(self.db.execute('SELECT * FROM entries WHERE day=? ORDER BY id', (day,)))
 
     def add(self, day, kind, body):
+        if kind == 'note':
+            body = format_note(body)
         entry = self.db.execute('''INSERT INTO entries (id,day,kind,body)
             VALUES ((SELECT MAX(id)+1 FROM (SELECT COALESCE(MAX(id),0) AS id FROM entries
                     UNION ALL SELECT COALESCE(MAX(entry_id),0) FROM ledger_trash)),?,?,?)''',

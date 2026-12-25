@@ -21,6 +21,8 @@ Call `apply_action` with one action at a time. Report what the tool completed or
 | Choose meal logging mode | `type: meal_logging`, `mode: auto` or `confirm`. |
 | Set tracker check-ins | `type: checkins`, `setting: on`, `off`, `HH:MM` for the evening time, or `random HH:MM HH:MM` for the random prompt window. |
 
+When displaying or writing a daily note, start each timestamp or timestamp range on its own line and leave a blank line between entries. Keep the original wording and the timestamp range together.
+
 Treat clear food photos and reports of meals eaten as logging requests. Use the user's portions where available and share meaningful estimation assumptions. Estimate only when the user asks you to leave the meal log alone. The tracker respects the current automatic or confirmation mode. For confirmation mode, ask in chat whether to save the estimate.
 
 ### Past-day meals and date corrections

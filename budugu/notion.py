@@ -11,6 +11,7 @@ import requests
 
 from .clients import RemoteError
 from . import projection
+from .notes import format_note
 from .sheets import METRICS
 
 
@@ -502,7 +503,7 @@ def entry_values(row, trackers):
         label = trackers[row['tracker_id']]['label']
         values.update(title=label,tracker=label,details=str(item))
     else:
-        values.update(title='Note',details=item)
+        values.update(title='Note',details=format_note(item))
     return values
 
 
@@ -538,7 +539,7 @@ def daily_values(store, day, trackers):
               **({metric:totals[metric] for metric in METRICS} if meals else dict.fromkeys(METRICS)),
               'meal_count':len(meals),'price':round(sum(prices),2) if prices else None,
               'unknown_price':len(meals)-len(prices),'estimated_price':sum(bool(meal.get('price_estimated')) for meal in meals),
-              'details':'\n'.join(json.loads(row['body']) for row in rows if row['kind']=='note')}
+              'details':'\n'.join(format_note(json.loads(row['body'])) for row in rows if row['kind']=='note')}
     tracked = {row['tracker_id']:json.loads(row['body']) for row in rows if row['kind']=='track'}
     values.update({f'tracker:{id}':tracked.get(id) for id in trackers})
     return values

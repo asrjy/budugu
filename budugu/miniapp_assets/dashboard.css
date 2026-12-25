@@ -1,3 +1,17 @@
+@font-face {
+  font-family: "Ubuntu Mono";
+  src: url("ubuntu-mono-regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Ubuntu Mono";
+  src: url("ubuntu-mono-bold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
 :root {
   color-scheme: light;
   --page: #f3f6f8;
@@ -17,7 +31,7 @@
   --chart-regular: #5178af;
   --error: #9a3c29;
   --shadow: 0 2px 5px #14253507;
-  font: 16px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 17px/1.45 "Ubuntu Mono", ui-monospace, Menlo, monospace;
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
@@ -136,6 +150,7 @@ progress::-moz-progress-bar { background: var(--hero-fill); border-radius: 3px; 
 .item { min-height: 59px; padding: 9px 0; border-top: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .item > div { min-width: 0; overflow-wrap: anywhere; }
 .item small { display: block; margin-top: 3px; }
+.item .note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .item .text-button { padding-inline: 8px; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .muted, .item small { color: var(--muted); font-size: .85rem; }

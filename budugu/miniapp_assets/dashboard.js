@@ -115,9 +115,9 @@ async function save(body, control, errorBox) {
   }
 }
 
-function row(title, detail, actions) {
+function row(title, detail, actions, detailClass = "") {
   return node("div", { class: "item" }, node("div", {}, node("h3", {}, title),
-    detail && node("small", {}, detail)), actions);
+    detail && node("small", { class: detailClass }, detail)), actions);
 }
 
 function duration(minutes) {
@@ -248,7 +248,7 @@ function renderDay(data) {
     node("div", { class: "actions" },
       button("Log", control => save({ action: "approve_draft", id: meal.id, revision: meal.revision }, control), "primary"),
       button("Discard", control => save({ action: "discard_draft", id: meal.id, revision: meal.revision }, control), "text-button"))));
-  const activityRows = activities.map(activity => row(activity.label, numeric(activity.value)));
+  const activityRows = activities.map(activity => row(activity.label, numeric(activity.value), null, "note-text"));
   const recoveryRows = recovery.filter(reading => recoveryLabels[reading.metric]).map(reading => {
     const [label, unit, formatter] = recoveryLabels[reading.metric];
     return row(label, formatter ? formatter(reading.value) : withUnit(reading.value, unit));
@@ -476,7 +476,25 @@ async function load() {
   }
 }
 
+async function refreshDashboard(event) {
+  const control = event.currentTarget;
+  const label = control.textContent;
+  control.disabled = true;
+  control.textContent = "Refreshing…";
+  showNotice("");
+  try {
+    const result = await api({ view: "refresh" });
+    await load();
+    showNotice(result.message, result.updated);
+  } catch (error) {
+    showNotice(error.message);
+  } finally {
+    control.textContent = label;
+    control.disabled = false;
+  }
+}
+
 for (const tab of document.querySelectorAll("nav button")) tab.addEventListener("click", () => selectView(tab.dataset.view));
-document.querySelector("#refresh").addEventListener("click", () => { showNotice(""); load(); });
+document.querySelector("#refresh").addEventListener("click", refreshDashboard);
 if (localPreview) document.querySelector(".brand").append(node("small", { class: "muted" }, "Sample data"));
 load();

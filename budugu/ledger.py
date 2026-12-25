@@ -4,6 +4,7 @@ from datetime import date, datetime, timedelta
 from .app import day_key, short
 from .history import read_history, restore_change, run_once
 from .meal_days import resolution, set_skipped
+from .notes import format_note
 from .projection import conflicts, restore_projection
 from . import personal, learning
 from .trends import compare as compare_trends
@@ -26,7 +27,8 @@ def read_entries(assistant, start, end, now):
         day = (start_day+timedelta(days=offset)).isoformat()
         entries = []
         for row in assistant.store.entries(day):
-            entries.append({'id':row['id'],'kind':row['kind'],'value':json.loads(row['body']),
+            value = json.loads(row['body'])
+            entries.append({'id':row['id'],'kind':row['kind'],'value':format_note(value) if row['kind']=='note' else value,
                             'tracker':tracker_names.get(row['tracker_id'])})
         drafts = assistant.db.execute('''SELECT id,body FROM pending WHERE kind='meal'
             AND created >= datetime('now','-7 days') AND json_extract(body,'$.day')=?
@@ -159,7 +161,7 @@ def run_action(assistant, operation, now):
         if not row:
             raise ValueError('That note was not found.')
         assistant.db.execute('UPDATE entries SET body=? WHERE id=?',
-                             (json.dumps(short(operation['value'])),entry_id))
+                             (json.dumps(format_note(short(operation['value']))),entry_id))
         assistant.store.touch(row['day'])
         return {'updated_entry_id':entry_id,'day':row['day']}
     if kind not in {'meal','track','note','layout','reminder','cancel','memory','forget',

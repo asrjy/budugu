@@ -14,6 +14,9 @@ ASSETS = {
     '': ('index.html', 'text/html; charset=utf-8'),
     'dashboard.css': ('dashboard.css', 'text/css; charset=utf-8'),
     'dashboard.js': ('dashboard.js', 'text/javascript; charset=utf-8'),
+    'ubuntu-mono-regular.woff2': ('ubuntu-mono-regular.woff2', 'font/woff2'),
+    'ubuntu-mono-bold.woff2': ('ubuntu-mono-bold.woff2', 'font/woff2'),
+    'ubuntu-mono-license.txt': ('ubuntu-mono-license.txt', 'text/plain; charset=utf-8'),
 }
 MAX_REQUEST = 8192
 AUTH_LIFETIME = 3600
@@ -82,7 +85,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy', "default-src 'none'; script-src 'self' https://telegram.org; "
-                         "style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; "
+                         "style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; "
                          "base-uri 'none'; form-action 'none'; frame-ancestors https://web.telegram.org")
         self.end_headers()
         try:

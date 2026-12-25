@@ -20,6 +20,12 @@ from .notion_blocks import (
 log = logging.getLogger('budugu.garmin')
 DAILY_PATH = '/usersummary-service/v2/dailysummaries'
 STEP_GOAL = 'Garmin Step Goal'
+REFRESH_MESSAGES = {
+    'disconnected': 'Garmin is not connected to this Budugu instance.',
+    'unreachable': 'Garmin could not be reached.',
+    'empty': 'Garmin has no readings for today yet.',
+    'updated': 'Today’s Garmin activity readings refreshed.',
+}
 METRICS = {
     'Garmin Steps': (('movement','steps','value'),1),
     'Garmin Total Burn (kcal)': (('calories','burnedTotal'),1),
@@ -123,11 +129,10 @@ class GarminSync:
         page_days.update(day for day,values in readings.items() if values)
         store.set('garmin_page_days',sorted(page_days))
 
-    def refresh_now(self,store,now,page=None):
-        """Fetch today's readings on demand and synchronize the daily page."""
+    def refresh_measurements(self, store, day):
+        """Import current Garmin measurements and queue any tracker projections."""
         if not self.enabled:
-            return 'Garmin is not connected to this Budugu instance.'
-        day = now.date().isoformat()
+            return 'disconnected', {}
         try:
             readings = self.fetch_daily(day,day)
         except (RemoteError,ValueError) as exc:
@@ -135,15 +140,31 @@ class GarminSync:
             with store.db:
                 store.set('garmin_refresh_pending',True)
             self.retry_after = time.monotonic()+1800
-            return 'Garmin could not be reached. Try /garmin again later.'
+            return 'unreachable', {}
         values = readings.get(day)
         if not values:
-            return "Garmin has no readings for today yet. Sync your watch in Garmin Connect and try /garmin again."
+            return 'empty', {}
         with store.db:
             self.import_readings(store,{day:values})
             store.touch(day)
             store.set('garmin_refresh_pending',False)
         self.retry_after = 0
+        return 'updated', values
+
+    def refresh_for_dashboard(self, store, now):
+        status, _ = self.refresh_measurements(store, now.date().isoformat())
+        return {'updated':status == 'updated', 'message':REFRESH_MESSAGES[status]}
+
+    def refresh_now(self,store,now,page=None):
+        """Fetch today's readings on demand and synchronize the daily page."""
+        day = now.date().isoformat()
+        status, values = self.refresh_measurements(store, day)
+        if status != 'updated':
+            guidance = {
+                'unreachable': ' Try /garmin again later.',
+                'empty': ' Sync your watch in Garmin Connect and try /garmin again.',
+            }
+            return REFRESH_MESSAGES[status] + guidance.get(status, '')
         status = 'Readings saved to your tracker.'
         if page:
             status = 'Garmin refreshed. Notion synchronization is queued.'

@@ -23,7 +23,7 @@ budugu = "budugu.cli:main"
 include = ["budugu*"]
 
 [tool.setuptools.package-data]
-budugu = ["miniapp_assets/*.html", "miniapp_assets/*.css", "miniapp_assets/*.js"]
+budugu = ["miniapp_assets/*.html", "miniapp_assets/*.css", "miniapp_assets/*.js", "miniapp_assets/*.woff2", "miniapp_assets/*.txt"]
 
 [tool.setuptools.data-files]
 "share/budugu/hermes" = ["deploy/hermes/gateway.py", "deploy/hermes/ledger_mcp.py", "deploy/hermes/telegram_commands.py", "deploy/hermes/operation_identity.py", "deploy/hermes/SOUL.md"]

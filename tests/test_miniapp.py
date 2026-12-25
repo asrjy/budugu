@@ -6,10 +6,15 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
+from unittest.mock import Mock
 
 from budugu.app import Assistant, ZONE
+from budugu.garmin import GarminSync
 from budugu.ledger import dispatch
 from budugu.miniapp import MiniAppServer, validate_launch
+from budugu.notes import format_note
+from budugu.notion import daily_values, entry_values
+from budugu.notion_blocks import plain_text, timestamped_rich_text
 from budugu.personal import save
 from budugu.recovery import import_sleep, import_wake_battery, save as save_reading
 from budugu.store import Store
@@ -53,6 +58,10 @@ class TelegramLaunchTests(unittest.TestCase):
         with urlopen(url + '/budugu/') as response:
             self.assertIn(b'dashboard.js', response.read())
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
+            self.assertIn("font-src 'self'", response.headers['Content-Security-Policy'])
+        with urlopen(url + '/budugu/ubuntu-mono-regular.woff2') as response:
+            self.assertEqual(response.headers.get_content_type(), 'font/woff2')
+            self.assertEqual(response.read(4), b'wOF2')
         headers = {'Content-Type': 'application/json'}
         with self.assertRaises(HTTPError) as rejected:
             urlopen(Request(url + '/budugu/api', b'{"view":"day"}', headers))
@@ -153,6 +162,45 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(days[surplus]['balance'],300)
         self.assertEqual(days[deficit]['balance'],-200)
         self.assertEqual(days[surplus]['body_battery_wake'],65)
+
+    def test_refresh_fetches_garmin_today_and_replaces_saved_steps(self):
+        connection = Mock()
+        connection.get.return_value = {'data':[{'calendarDate':DAY,
+            'movement':{'steps':{'value':3210,'goal':7600}},'calories':{'burnedTotal':1700}}]}
+        sync = GarminSync(connection, self.store, NOW)
+        sync.retry_after = float('inf')
+        self.assistant.dashboard_garmin_refresh = lambda now: sync.refresh_for_dashboard(self.store,now)
+        self.assertTrue(self.call('refresh')['updated'])
+        connection.get.assert_called_once_with('garmin','/usersummary-service/v2/dailysummaries',
+                                               {'startDate':DAY,'endDate':DAY})
+        result = self.call('day')
+        self.assertEqual(result['metrics']['steps'], 3210)
+        self.assertEqual(result['metrics']['burn'], 1700)
+        self.assertEqual(self.store.get('garmin_page_days'), [DAY])
+
+    def test_legacy_notes_render_with_blank_lines_and_keep_timestamp_ranges(self):
+        raw = '620am: Woke at 6:20. 750am–859am: Gym. 10:30 am: Heading home. 15:20: Back.'
+        formatted = '620am: Woke at 6:20.\n\n750am–859am: Gym.\n\n10:30 am: Heading home.\n\n15:20: Back.'
+        self.store.db.execute("INSERT INTO entries(day,kind,body) VALUES (?,'note',?)",(DAY,json.dumps(raw)))
+        self.assertEqual(self.call('day')['activities'][0]['value'], formatted)
+        note = self.store.entries(DAY)[0]
+        self.assertEqual(entry_values(note, {})['details'], formatted)
+        self.assertEqual(daily_values(self.store,NOW.date(),{})['details'], formatted)
+        self.assertEqual(dispatch(self.assistant, {'method':'read_entries'}, NOW)['days'][0]['entries'][0]['value'],
+                         formatted)
+        self.assertEqual(format_note(formatted), formatted)
+        self.assertEqual(json.loads(note['body']), raw)
+
+    def test_notion_line_breaks_preserve_bold_and_linked_text_runs(self):
+        items = [
+            {'type':'text','text':{'content':'6:20 am: Morning. '},'annotations':{'bold':True}},
+            {'type':'text','text':{'content':' 7:50–8:59 am: Gym.','link':{'url':'https://example.com'}}},
+        ]
+        formatted = timestamped_rich_text(items)
+        self.assertEqual(plain_text(formatted), '6:20 am: Morning.\n\n7:50–8:59 am: Gym.')
+        self.assertEqual(formatted[0]['annotations'], {'bold':True})
+        self.assertEqual(formatted[1]['text']['link'], {'url':'https://example.com'})
+        self.assertIsNone(timestamped_rich_text(formatted))
 
     def test_wake_body_battery_uses_nearest_valid_sample_and_rejects_stale_reading(self):
         wake = 1_798_083_000_000

@@ -6,6 +6,7 @@ from uuid import UUID
 from .history import digest, run_once
 from .ledger import move_entry, run_action
 from .meal_days import SLOTS, meal_slot, resolution, set_skipped
+from .notes import format_note
 from .personal import find, goal_progress
 
 HEALTH_LABELS = {
@@ -56,7 +57,8 @@ def day_view(store, day, today):
             if label in HEALTH_LABELS and type(value) in (int, float):
                 metrics[HEALTH_LABELS[label]] = value
             else:
-                activities.append({'label': label or 'Note', 'value': value})
+                activities.append({'label': label or 'Note',
+                                   'value': format_note(value) if row['kind']=='note' else value})
     drafts = store.db.execute("""
         SELECT id, body FROM pending WHERE kind='meal'
         AND created >= datetime('now','-7 days') AND json_extract(body,'$.day')=?
@@ -218,6 +220,11 @@ def dispatch_dashboard(assistant, request, now):
     body = request['dashboard']
     view = body.get('view')
     today = now.date().isoformat()
+    if view == 'refresh':
+        refresh = getattr(assistant,'dashboard_garmin_refresh',None)
+        if refresh is not None:
+            return refresh(now)
+        return {'updated':False,'message':'Garmin is not connected to this Budugu instance.'}
     if view == 'day':
         day = iso_day(body.get('day') or today)
         return {**day_view(store, day, today), 'today': today}

@@ -221,6 +221,39 @@ def plain_text(items):
     return ''.join(item.get('plain_text',item.get('text',{}).get('content','')) for item in items)
 
 
+def timestamped_rich_text(items):
+    """Add note line breaks while preserving text annotations and links."""
+    from .notes import INLINE_TIMESTAMP
+
+    if any(item.get('type') != 'text' for item in items):
+        return None
+    segments = [item['text']['content'] for item in items]
+    edits = list(INLINE_TIMESTAMP.finditer(''.join(segments)))
+    if not edits:
+        return None
+    output = []
+    start = 0
+    for item, segment in zip(items, segments):
+        end = start + len(segment)
+        cursor = start
+        parts = []
+        for edit in edits:
+            if edit.start() < end and edit.end() > start:
+                parts.append(segment[cursor-start:max(edit.start(), start)-start])
+                if edit.start() >= start:
+                    parts.append('\n\n')
+                cursor = min(edit.end(), end)
+        parts.append(segment[cursor-start:])
+        content = ''.join(parts)
+        for offset in range(0, len(content), 2000):
+            writable = {'type':'text', 'text':{**item['text'],'content':content[offset:offset+2000]}}
+            if 'annotations' in item:
+                writable['annotations'] = item['annotations']
+            output.append(writable)
+        start = end
+    return output
+
+
 def heading_day(block):
     kind = block['type']
     if kind not in ('heading_1','heading_2','heading_3'):

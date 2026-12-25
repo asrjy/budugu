@@ -59,6 +59,7 @@ def seed(store, now):
                                   'carbs': 71, 'fat': 24, 'fiber': 6})
         store.pending('meal', {'name': 'Paneer and roasted vegetables', 'day': today, 'slot': 'dinner',
                                'kcal': 512, 'protein': 32, 'carbs': 31, 'fat': 28, 'fiber': 9})
+        store.add(today, 'note', '620am: Morning stretch. 7:50am–8:59am: Gym session. 10:30am: Walk home.')
         save(store, 'commitment', 'Book a haircut', {'deadline': today}, now)
         save(store, 'commitment', 'Review the weekend plan', {}, now)
         save(store, 'goal', 'Daily step goal', {'metric': 'steps', 'target': 8000, 'unit': 'steps', 'period': 'day'}, now)
@@ -81,6 +82,15 @@ def main():
     store = Store(':memory:')
     seed(store, now)
     assistant = Assistant(store, None, None, '', '')
+
+    def sample_refresh(at):
+        day = at.date().isoformat()
+        reading = store.get('preview_steps', 6200) + 120
+        store.set_tracker(day, 2, reading)
+        store.set('preview_steps', reading)
+        return {'updated': True, 'message': 'Sample Garmin activity readings refreshed.'}
+
+    assistant.dashboard_garmin_refresh = sample_refresh
     bridge = Bridge('sample bridge', '', ':memory:', port=0)
     dashboard = MiniAppServer(port, TOKEN, OWNER, bridge.request_ledger)
     Thread(target=dashboard.serve_forever, daemon=True).start()

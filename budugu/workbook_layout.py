@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 from .clients import RemoteError
+from .notes import format_note
 
 
 DEFAULT = {'style':'compact'}
@@ -72,7 +73,7 @@ def daily_blocks(store, month, layout):
             elif row['kind']=='track':
                 tracked[row['tracker_id']] = value
             elif row['kind']=='note':
-                notes.append(['Note',value])
+                notes.append(['Note',format_note(value)])
         totals = store.totals(day.isoformat()) if meals else {}
         prices = [meal['price_inr'] for meal in meals if meal.get('price_inr') is not None]
         if prices:

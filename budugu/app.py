@@ -8,6 +8,7 @@ from .config import local_zone
 from .store import next_due
 from .meal_days import MEAL_SLOTS, meal_slot, resolution, set_skipped
 from .history import digest, restore_change, run_once
+from .notes import format_note
 
 
 ZONE = local_zone()
@@ -531,7 +532,7 @@ class Assistant:
             lines.append('No meals logged yet today.')
         lines.extend(f"{names[row['tracker_id']]}: {json.loads(row['body'])}" for row in rows
                      if row['kind']=='track' and row['tracker_id'] in names)
-        lines.extend(json.loads(row['body']) for row in rows if row['kind']=='note')
+        lines.extend(format_note(json.loads(row['body'])) for row in rows if row['kind']=='note')
         self.store.say('\n'.join(lines))
         drafts = list(self.db.execute('''SELECT id,body FROM pending WHERE kind='meal'
             AND created >= datetime('now','-7 days') AND json_extract(body,'$.day')=?
@@ -556,7 +557,7 @@ class Assistant:
             parts.extend(f"{names[r['tracker_id']]}: {json.loads(r['body'])}" for r in rows
                          if r['kind']=='track' and r['tracker_id'] in names)
             if start==end:
-                parts.extend(json.loads(r['body']) for r in rows if r['kind']=='note')
+                parts.extend(format_note(json.loads(r['body'])) for r in rows if r['kind']=='note')
             if parts:
                 lines.append(day+'\n'+'\n'.join(parts))
         self.store.say('\n\n'.join(lines) or 'Nothing logged for those dates.')
