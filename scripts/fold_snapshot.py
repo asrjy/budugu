@@ -76,35 +76,40 @@ async def snapshot(now, previous=None):
                 suffix = str(item.get(mask) or '')[-4:]
                 if identity and name:
                     names[source, identity] = name + (f' •{suffix}' if len(suffix) == 4 and suffix.isdecimal() else '')
-        while True:
-            page = await call_fold_tool(client, 'list_transactions', filters)
-            for row in page['transactions'] or []:
-                if row['id'] in ids or row['split_type'] == 'CHILD' or row['excluded_from_cash_flow']:
-                    continue
-                stamp = datetime.fromisoformat(row['date'])
-                if stamp.tzinfo is None:
-                    raise ValueError('Missing transaction time zone')
-                local_day = stamp.astimezone(INDIA).date().isoformat()
-                if local_day not in days or row['type'].lower() != 'debit':
-                    continue
-                if row['currency'].upper() != 'INR':
-                    raise ValueError('Unsupported currency')
-                amount = Decimal(str(row['amount']))
-                source = row['source'].lower()
-                paisa = int((abs(amount) * 100).quantize(Decimal('1')))
-                days[local_day][source] += paisa
-                label = names.get((source, row['account_id']))
-                if label:
-                    breakdown = days[local_day]['accounts'][source]
-                    breakdown[label] = breakdown.get(label, 0) + paisa
-                ids.add(row['id'])
-            cursor = page['next_cursor']
-            if not cursor:
-                break
-            if cursor in cursors:
-                raise ValueError('Repeated Fold page')
-            cursors.add(cursor)
-            filters['cursor'] = cursor
+        for source in sources:
+            filters['sources'] = [source]
+            filters.pop('cursor', None)
+            cursors.clear()
+            while True:
+                page = await call_fold_tool(client, 'list_transactions', filters)
+                for row in page['transactions'] or []:
+                    if row['id'] in ids or row['split_type'] == 'CHILD' or row['excluded_from_cash_flow']:
+                        continue
+                    stamp = datetime.fromisoformat(row['date'])
+                    if stamp.tzinfo is None:
+                        raise ValueError('Missing transaction time zone')
+                    local_day = stamp.astimezone(INDIA).date().isoformat()
+                    if local_day not in days or row['type'].lower() != 'debit':
+                        continue
+                    if row['currency'].upper() != 'INR':
+                        raise ValueError('Unsupported currency')
+                    amount = Decimal(str(row['amount']))
+                    if row['source'].lower() != source:
+                        continue
+                    paisa = int((abs(amount) * 100).quantize(Decimal('1')))
+                    days[local_day][source] += paisa
+                    label = names.get((source, row['account_id']))
+                    if label:
+                        breakdown = days[local_day]['accounts'][source]
+                        breakdown[label] = breakdown.get(label, 0) + paisa
+                    ids.add(row['id'])
+                cursor = page['next_cursor']
+                if not cursor:
+                    break
+                if cursor in cursors:
+                    raise ValueError('Repeated Fold page')
+                cursors.add(cursor)
+                filters['cursor'] = cursor
     cutoff = (day-timedelta(days=365)).isoformat()
     retained = {key: value for key,value in (previous or {}).items() if cutoff <= key < first.isoformat()}
     return {'checked': now.astimezone(UTC).isoformat(), 'paisa': days[day.isoformat()], 'days': {**retained, **days}}
@@ -114,7 +119,7 @@ if __name__ == '__main__':
     try:
         filename = os.environ.get('BUDUGU_FOLD_OUTPUT')
         previous = None
-        if filename and Path(filename).is_file():
+        if filename and Path(filename).is_file() and '--backfill' not in sys.argv:
             previous = json.loads(Path(filename).read_bytes()).get('days')
             if previous and not any('accounts' in day for day in previous.values()):
                 previous = None
