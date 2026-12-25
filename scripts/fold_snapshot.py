@@ -10,9 +10,43 @@ import sys
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from zoneinfo import ZoneInfo
+from pathlib import Path
 
-sys.path.insert(0, os.environ.get('BUDUGU_FOLD_SCRIPTS', os.path.expanduser('~/Documents/Dev/money')))
-from fold_balance import Client, SERVER_URL, call_fold_tool, fold_auth
+from mcp import Client
+from mcp.types import TextContent
+from mcp.client.oauth import BrowserAuth, FileOAuthStore, ServerSettings
+
+SERVER_URL = 'https://mcp.fold.money/mcp'
+
+
+def fold_auth():
+    directory = os.environ.get('BUDUGU_FOLD_OAUTH_DIR')
+    if not directory:
+        sys.path.insert(0, os.environ.get('BUDUGU_FOLD_SCRIPTS', os.path.expanduser('~/Documents/Dev/money')))
+        from fold_balance import fold_auth as mac_auth
+        return mac_auth()
+
+    async def prompt(url):
+        if '--authorize' not in sys.argv:
+            raise RuntimeError('Fold needs reauthorization.')
+        print(url, file=sys.stderr, flush=True)
+
+    root = Path(directory)
+    store = FileOAuthStore(root/'tokens', encryption_key=(root/'key').read_text().strip())
+    return BrowserAuth('Budugu VM', store=store, redirect_uri='http://127.0.0.1:8769/{issuer_hash}/callback',
+                       server_settings={SERVER_URL: ServerSettings(scopes=['mcp:read','offline_access'])},
+                       open_url=prompt)
+
+
+async def call_fold_tool(client, name, arguments):
+    result = await client.call_tool(name, arguments)
+    if result.is_error:
+        raise RuntimeError('Fold rejected its read request.')
+    if isinstance(result.structured_content, dict):
+        return result.structured_content
+    if len(result.content) == 1 and isinstance(result.content[0], TextContent):
+        return json.loads(result.content[0].text)
+    raise RuntimeError('Unreadable Fold response.')
 
 INDIA = ZoneInfo('Asia/Kolkata')
 
@@ -52,6 +86,6 @@ async def snapshot(now):
 
 if __name__ == '__main__':
     try:
-        print(json.dumps(asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA)), timeout=40))))
+        print(json.dumps(asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA)), timeout=300 if "--authorize" in sys.argv else 40))))
     except Exception:
         sys.exit('Fold snapshot refresh failed.')
