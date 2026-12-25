@@ -25,19 +25,33 @@ def seed(store, now):
     with store.db:
         store.set('owner', OWNER)
         store.set('meal_checkin_schedule', {'breakfast': '10:30', 'lunch': '15:00', 'dinner': '21:30'})
-        store.db.execute("INSERT INTO trackers(id,label,kind,position) VALUES (2,'Garmin Steps','number',2)")
+        labels = ('Garmin Steps', 'Garmin Total Burn (kcal)', 'Garmin Active Burn (kcal)',
+                  'Garmin Resting HR (bpm)', 'Garmin Avg Stress')
+        store.db.executemany("INSERT INTO trackers(id,label,kind,position) VALUES (?,?,'number',?)",
+                             [(i,label,i) for i,label in enumerate(labels,2)])
         for offset in range(22):
             day = (now.date() - timedelta(days=offset)).isoformat()
             if offset not in (0, 4, 13):
                 for index, (slot, name) in enumerate(zip(('breakfast', 'lunch', 'dinner'),
                           ('Oats with yogurt', 'Chicken rice bowl', 'Chana and roti'))):
-                    store.add(day, 'meal', {'slot': slot, 'name': name, 'kcal': 365 + index * 100 + 20 * (offset % 5),
+                    store.add(day, 'meal', {'slot': slot, 'name': name, 'kcal': 425 + index * 100 + 48 * (offset % 6),
                                             'protein': 25 + index * 5, 'carbs': 55, 'fat': 10, 'fiber': 8})
             if offset not in (3, 12):
-                store.set_tracker(day, 2, 6200 + (offset * 1247) % 5200)
+                values = (6200 + (offset * 1247) % 5200, 1748 + (offset * 281) % 680,
+                          412 + (offset * 78) % 320, 51 + offset % 6, 27 + offset % 9)
+                for tracker, value in enumerate(values,2):
+                    store.set_tracker(day, tracker, value)
+                store.set('garmin_step_goal:' + day, 8000)
             if offset not in (2, 11):
                 save_reading(store, day, 'sleep_minutes', 380 + (offset * 23) % 94, 'min', 'Garmin sample')
+                save_reading(store, day, 'deep_sleep_minutes', 75 + offset % 28, 'min', 'Garmin sample')
+                save_reading(store, day, 'rem_sleep_minutes', 95 + offset % 23, 'min', 'Garmin sample')
+                save_reading(store, day, 'sleep_score', 78 + offset * 7 % 20, 'points', 'Garmin sample')
                 save_reading(store, day, 'hrv', 48 + (offset * 7) % 21, 'ms', 'Garmin sample')
+                save_reading(store, day, 'body_battery_max', 86 + offset % 10, 'points', 'Garmin sample')
+                save_reading(store, day, 'body_battery_min', 13 + offset % 19, 'points', 'Garmin sample')
+                if offset != 5:
+                    save_reading(store, day, 'body_battery_wake', 72 + offset * 5 % 23, 'points', 'Garmin sample')
         today = now.date().isoformat()
         store.add(today, 'meal', {'name': 'Oats with banana and whey', 'slot': 'breakfast', 'kcal': 482,
                                   'protein': 32, 'carbs': 64, 'fat': 12, 'fiber': 8})

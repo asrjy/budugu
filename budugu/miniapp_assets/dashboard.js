@@ -10,7 +10,7 @@ const form = document.querySelector("#meal-form");
 const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
 const theme = matchMedia("(prefers-color-scheme: dark)");
-const state = { view: "today", date: "", period: 7, metric: "kcal" };
+const state = { view: "today", date: "", period: 7, metric: "balance" };
 let loading;
 let editing;
 let writing = false;
@@ -56,6 +56,7 @@ const withUnit = (value, unit) => value == null ? "—" : numeric(value) + (unit
 const dateOnly = value => new Date(value + "T12:00:00Z");
 const dateFormat = new Intl.DateTimeFormat(undefined, { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" });
 const shortDate = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", timeZone: "UTC" });
+const weekday = new Intl.DateTimeFormat(undefined, { weekday: "short", timeZone: "UTC" });
 const capitalize = value => value.charAt(0).toUpperCase() + value.slice(1);
 
 function shiftDay(day, offset) {
@@ -119,26 +120,80 @@ function row(title, detail, actions) {
     detail && node("small", {}, detail)), actions);
 }
 
-function nutritionPanel(data) {
-  const { totals, meals, nutrition, drafts, day } = data;
-  const energy = meals.length || nutrition.complete ? totals.kcal : null;
-  const labels = { protein: "Protein", carbs: "Carbs", fat: "Fat", fiber: "Fiber" };
-  const macro = Object.entries(labels).map(([key, label]) => node("div", {},
-    node("span", { class: "muted" }, label),
-    node("strong", { class: "nutrient" }, withUnit(energy == null ? null : totals[key], "g"))));
+function duration(minutes) {
+  if (minutes == null) return "—";
+  const rounded = Math.round(minutes);
+  const hours = Math.floor(rounded / 60);
+  return hours ? `${hours}h ${rounded % 60}m` : `${rounded}m`;
+}
+
+function signed(value) {
+  return value == null ? "—" : (value < 0 ? "−" : value > 0 ? "+" : "") + numeric(Math.abs(value));
+}
+
+function metricValue(value, unit = "", formatter = numeric) {
+  return node("div", { class: "metric-value" }, node("strong", {}, formatter(value)),
+    value != null && unit ? node("span", { class: "unit" }, unit) : null);
+}
+
+function energyPanel(data) {
+  const { totals, meals, nutrition, day, today, metrics } = data;
+  const hasIntake = meals.length > 0 || nutrition.complete;
+  const { balance, burn, active_burn: activeBurn, steps, step_goal: stepGoal } = metrics;
+  const hasGoal = steps != null && stepGoal > 0;
+  const direction = balance == null || balance === 0 ? "neutral" : balance < 0 ? "deficit" : "surplus";
+  const label = { neutral: "Energy balance", deficit: "Calorie deficit", surplus: "Calorie surplus" }[direction];
+  const context = day === today ? "So far today" : !nutrition.complete ? "Partial meal log" : null;
+  const detail = balance != null ? "Logged intake minus Garmin total burn."
+    : burn == null && hasIntake ? "Waiting for Garmin burn." : "Log meals and sync Garmin to see your balance.";
+
+  const macros = [["Protein", "protein"], ["Carbs", "carbs"], ["Fat", "fat"], ["Fiber", "fiber"]]
+    .map(([name, key]) => node("div", {}, node("dt", {}, name),
+      node("dd", {}, withUnit(hasIntake ? totals[key] : null, "g"))));
+  const readout = (name, value, unit, extra, progress) => node("div", { class: "energy-readout" },
+    node("h3", {}, name), metricValue(value, unit), extra ? node("p", {}, extra) : null, progress);
+
+  return node("section", { class: "hero", "aria-label": "Energy overview" },
+    node("div", { class: "hero-top" },
+      node("div", {}, node("h2", {}, label),
+        node("div", { class: "balance-number " + direction }, metricValue(balance, "kcal", signed)),
+        node("p", { class: "hero-note" }, detail)),
+      context ? node("span", { class: "hero-status" }, context) : null),
+    node("div", { class: "hero-readouts" },
+      readout("Calories consumed", hasIntake ? totals.kcal : null, "kcal", nutrition.complete ? null : "Logged meals"),
+      readout("Calories burned", burn, "kcal", activeBurn == null ? "Garmin total" : `${numeric(activeBurn)} active kcal`),
+      readout("Steps", steps, "", hasGoal ? `of ${numeric(stepGoal)} goal` : "Garmin steps",
+        hasGoal ? node("progress", { value: Math.min(steps, stepGoal), max: stepGoal,
+          "aria-label": "Progress toward step goal" }) : null)),
+    node("dl", { class: "macro-grid" }, ...macros));
+}
+
+function wellnessCards(data) {
+  const readings = Object.fromEntries(data.recovery.map(item => [item.metric, item.value]));
+  const tiles = [
+    ["Sleep", readings.sleep_minutes, "", readings.sleep_score != null ? `Sleep score ${numeric(readings.sleep_score)}` : "Garmin sleep", duration],
+    ["Body Battery", readings.body_battery_wake, "/ 100", "Near wake-up"],
+    ["Overnight HRV", readings.hrv, "ms", "Garmin recovery"],
+  ];
+  return node("section", { class: "wellness-grid", "aria-label": "Activity and recovery overview" },
+    ...tiles.map(([label, value, unit, subtitle, formatter]) =>
+      node("div", { class: "wellness-tile" }, node("h2", {}, label),
+        metricValue(value, unit, formatter), node("p", {}, subtitle))));
+}
+
+function mealSlots(data) {
+  const { nutrition, drafts, day } = data;
   const slots = Object.entries(nutrition.slots).map(([slot, status]) => {
     const pending = drafts.some(meal => meal.slot === slot);
-    const info = status === "logged" ? "Logged" : pending ? "Pending" : status === "skipped" ? "Skipped" : "Missing";
-    return node("div", { class: "slot" }, node("span", {}, slot),
-      node("span", { class: "muted" }, info),
-      status !== "logged" && !pending ? button(status === "skipped" ? "Reopen" : "Skip", control =>
-        save({ action: "meal_skip", day, slot, skipped: status !== "skipped" }, control)) : null);
+    const label = status === "logged" ? "Logged" : pending ? "Pending" : status === "skipped" ? "Skipped" : "Missing";
+    const action = status === "skipped" ? "Reopen" : "Skip";
+    const control = status !== "logged" && !pending ? button(action, element =>
+      save({ action: "meal_skip", day, slot, skipped: status !== "skipped" }, element), "text-button") : null;
+    if (control) control.setAttribute("aria-label", action + " " + slot);
+    return node("div", { class: "slot" }, node("strong", {}, capitalize(slot)),
+      node("span", { class: "slot-status", "data-status": label.toLowerCase() }, label), control);
   });
-  return node("section", { class: "hero", "aria-label": "Nutrition" },
-    node("div", {}, node("p", { class: "muted" }, "Logged nutrition · " + capitalize(nutrition.status)),
-      node("p", { class: "energy" }, node("strong", {}, numeric(energy)), node("span", { class: "muted" }, "kcal")),
-      node("div", { class: "macro-grid" }, ...macro)),
-    node("div", {}, node("h2", {}, "Meal slots"), ...slots));
+  return card("Meal slots", ...slots);
 }
 
 function editMeal(meal, day) {
@@ -169,8 +224,8 @@ form.addEventListener("submit", event => {
 });
 
 const recoveryLabels = {
-  sleep_minutes: ["Sleep", "min"], sleep_score: ["Sleep score", ""], hrv: ["Overnight HRV", "ms"],
-  body_battery_max: ["Body Battery peak", ""],
+  deep_sleep_minutes: ["Deep sleep", "", duration], rem_sleep_minutes: ["REM sleep", "", duration],
+  body_battery_max: ["Body Battery peak", "points"], body_battery_min: ["Body Battery low", "points"],
 };
 
 function renderDay(data) {
@@ -195,62 +250,160 @@ function renderDay(data) {
       button("Discard", control => save({ action: "discard_draft", id: meal.id, revision: meal.revision }, control), "text-button"))));
   const activityRows = activities.map(activity => row(activity.label, numeric(activity.value)));
   const recoveryRows = recovery.filter(reading => recoveryLabels[reading.metric]).map(reading => {
-    const [label, unit] = recoveryLabels[reading.metric];
-    return row(label, withUnit(reading.value, unit));
+    const [label, unit, formatter] = recoveryLabels[reading.metric];
+    return row(label, formatter ? formatter(reading.value) : withUnit(reading.value, unit));
   });
   const list = card("Meals", ...(mealRows.length ? mealRows : [empty("No meals logged for this date.")]));
   const left = node("div", { class: "stack" }, draftRows.length ? card("Meal drafts", ...draftRows) : null, list);
-  const right = node("div", { class: "stack" },
-    card("Activity & notes", ...(activityRows.length ? activityRows : [empty("No activity or notes recorded.")])),
-    card("Recovery", ...(recoveryRows.length ? recoveryRows : [empty("No Garmin recovery readings for this date.")])));
+  if (data.metrics.resting_hr != null) recoveryRows.unshift(row("Resting heart rate", withUnit(data.metrics.resting_hr, "bpm")));
+  if (data.metrics.stress != null) recoveryRows.unshift(row("Average stress", withUnit(data.metrics.stress, "points")));
+  const right = node("div", { class: "stack" }, mealSlots(data),
+    recoveryRows.length ? card("Recovery details", ...recoveryRows) : null,
+    activityRows.length ? card("Activity & notes", ...activityRows) : null);
   content.replaceChildren(
     heading(state.view === "today" ? "Today" : "History", dateFormat.format(dateOnly(day)), controls),
-    nutritionPanel(data), node("div", { class: "layout" }, left, right));
+    energyPanel(data), wellnessCards(data), node("div", { class: "layout" }, left, right));
 }
 
-const metrics = {
-  kcal: ["Energy intake", "kcal"], protein: ["Protein", "g"], steps: ["Steps", "steps"],
-  sleep_minutes: ["Sleep duration", "min"], resting_hr: ["Resting heart rate", "bpm"],
-  hrv: ["Overnight HRV", "ms"], body_battery_max: ["Body Battery peak", "points"],
+const metricGroups = [
+  ["Energy & nutrition", {
+    balance: ["Energy balance", "kcal"], kcal: ["Calories consumed", "kcal"], burn: ["Calories burned", "kcal"],
+    protein: ["Protein", "g"], carbs: ["Carbs", "g"], fat: ["Fat", "g"], fiber: ["Fiber", "g"],
+  }],
+  ["Activity", {
+    steps: ["Steps", ""], active_burn: ["Active calories", "kcal"], stress: ["Average stress", "points"],
+  }],
+  ["Recovery", {
+    sleep_minutes: ["Sleep duration", "", duration], sleep_score: ["Sleep score", "points"],
+    body_battery_wake: ["Body Battery at wake-up", "points"], body_battery_max: ["Body Battery peak", "points"],
+    body_battery_min: ["Body Battery low", "points"], hrv: ["Overnight HRV", "ms"],
+    resting_hr: ["Resting heart rate", "bpm"], deep_sleep_minutes: ["Deep sleep", "", duration],
+    rem_sleep_minutes: ["REM sleep", "", duration],
+  }],
+];
+const metrics = Object.assign({}, ...metricGroups.map(([, group]) => group));
+const trendHighlights = ["balance", "steps", "sleep_minutes", "body_battery_wake"];
+const trendNotes = {
+  balance: "Logged intake minus Garmin total burn. Only past days with a complete meal log and a burn reading count.",
+  body_battery_wake: "Closest Garmin Body Battery reading within 15 minutes of the recorded end of sleep.",
+  burn: "Garmin total burn includes active and resting calories. Today’s reading is still accumulating.",
+  steps: "Garmin step count. Today’s reading is still accumulating.",
+  active_burn: "Garmin active calories. Today’s reading is still accumulating.",
 };
+const nutritionMetrics = new Set(["kcal", "protein", "carbs", "fat", "fiber"]);
+
+function formatMetric(key, value, includeUnit = true) {
+  const [, unit, formatter] = metrics[key];
+  if (value == null) return "—";
+  if (formatter) return formatter(value);
+  const text = key === "balance" ? signed(value) : numeric(value);
+  return includeUnit && unit ? text + " " + unit : text;
+}
+
+function trendPlot(days, key, compact = false) {
+  const signedAxis = key === "balance";
+  const magnitudes = days.map(day => Math.abs(day[key] ?? 0));
+  const max = Math.max(1, ...magnitudes);
+  const scale = 10 ** Math.floor(Math.log10(max));
+  const top = Math.ceil(max / (scale / 2)) * (scale / 2);
+  const classes = ["plot-bars", signedAxis ? "signed" : "", compact ? "compact" : ""].join(" ");
+  const bars = node("div", { class: classes, "aria-hidden": "true" });
+  for (const day of days) {
+    const value = day[key];
+    const side = value == null ? "missing" : value === 0 ? "zero" : signedAxis && value < 0 ? "negative"
+      : signedAxis ? "positive" : "regular";
+    const size = value == null ? 0 : Math.abs(value) / top * (signedAxis ? 50 : 100);
+    bars.append(node("div", { class: "plot-column", title: shortDate.format(dateOnly(day.day)) + " · " +
+      (value == null ? "No reading" : formatMetric(key, value)) },
+    node("span", { class: "plot-mark " + side, style: `--bar-size:${size}%` })));
+  }
+  if (compact) return bars;
+  const labels = signedAxis ? [top, 0, -top] : [top, top / 2, 0];
+  const axis = node("div", { class: "plot-axis", "aria-hidden": "true" },
+    ...labels.map(value => node("span", {}, formatMetric(key, value, false))));
+  const dates = days.length === 7
+    ? node("div", { class: "chart-labels weekly muted", "aria-hidden": "true" },
+      ...days.map(day => node("span", {}, weekday.format(dateOnly(day.day)))))
+    : node("div", { class: "chart-labels muted", "aria-hidden": "true" },
+      node("span", {}, shortDate.format(dateOnly(days[0].day))),
+      node("span", {}, shortDate.format(dateOnly(days.at(-1).day))));
+  return node("div", { class: "plot" }, axis, bars, dates);
+}
+
+function trendStats(days, key) {
+  const values = days.map(day => day[key]).filter(value => value != null);
+  const net = values.reduce((sum, value) => sum + value, 0);
+  return { count: values.length, net, average: values.length ? Math.round(net / values.length) : null };
+}
 
 function renderTrends(data) {
-  const range = node("select", { "aria-label": "Trend period" },
-    node("option", { value: "7" }, "7 days"), node("option", { value: "30" }, "30 days"));
-  range.value = state.period;
-  range.addEventListener("change", () => { state.period = Number(range.value); load(); });
-  const metric = node("select", { "aria-label": "Trend metric" }, ...Object.entries(metrics)
-    .map(([key, [label]]) => node("option", { value: key }, label)));
-  metric.value = state.metric;
-  metric.addEventListener("change", () => {
-    state.metric = metric.value;
+  const { days } = data;
+  const range = node("div", { class: "range-control", role: "group", "aria-label": "Trend period" });
+  for (const length of [7, 30]) {
+    const control = button(`${length} days`, () => {
+      if (length === state.period) return;
+      state.period = length;
+      load();
+    }, "range-button");
+    control.setAttribute("aria-pressed", String(length === state.period));
+    range.append(control);
+  }
+  const choose = node("select", { "aria-label": "Trend metric" },
+    ...metricGroups.map(([label, group]) => node("optgroup", { label },
+      ...Object.entries(group).map(([key, [name]]) => node("option", { value: key }, name)))));
+  choose.value = state.metric;
+  choose.addEventListener("change", () => {
+    state.metric = choose.value;
     renderTrends(data);
     content.querySelector("select[aria-label='Trend metric']").focus();
   });
-  const [label, unit] = metrics[state.metric];
-  const observed = data.days.filter(day => day[state.metric] != null);
-  const max = Math.max(1, ...observed.map(day => day[state.metric]));
-  const bars = data.days.map(day => {
-    const value = day[state.metric];
-    return node("div", { class: value == null ? "bar missing" : "bar",
-      style: `--height:${value == null ? 0 : 100 * value / max}%`,
-      title: shortDate.format(dateOnly(day.day)) + " · " + (value == null ? "No reading" : withUnit(value, unit)) });
+
+  const highlights = trendHighlights.map(key => {
+    const [label] = metrics[key];
+    const stats = trendStats(days, key);
+    const tile = node("button", { type: "button", class: "trend-tile", "data-metric": key,
+      "aria-pressed": String(state.metric === key) },
+      node("span", { class: "trend-name" }, label),
+      node("strong", { class: "trend-value" }, formatMetric(key, stats.average)),
+      node("span", { class: "trend-coverage" }, stats.count ? `Daily average · ${stats.count}/${days.length} days` : "No readings"),
+      stats.count ? trendPlot(days, key, true) : null);
+    tile.addEventListener("click", () => {
+      state.metric = key;
+      renderTrends(data);
+      const detail = document.querySelector("#trend-detail");
+      detail.focus({ preventScroll: true });
+      detail.scrollIntoView({ block: "start" });
+    });
+    return tile;
   });
+
+  const key = state.metric;
+  const [label] = metrics[key];
+  const stats = trendStats(days, key);
+  const summary = stats.count
+    ? `Daily average ${formatMetric(key, stats.average)} · ${stats.count} of ${days.length} days`
+    : "No readings in this period.";
   const table = node("table", {},
     node("thead", {}, node("tr", {}, node("th", { scope: "col" }, "Date"), node("th", { scope: "col" }, label))),
-    node("tbody", {}, ...data.days.map(day => node("tr", {}, node("th", { scope: "row" }, shortDate.format(dateOnly(day.day))),
-      node("td", {}, day[state.metric] == null ? "No reading" : withUnit(day[state.metric], unit))))));
-  const details = node("details", {}, node("summary", {}, "Daily values"), table);
-  const chart = observed.length ? node("div", {},
-    node("div", { class: "chart", "aria-hidden": "true" }, ...bars),
-    node("div", { class: "chart-labels muted", "aria-hidden": "true" },
-      shortDate.format(dateOnly(data.days[0].day)), shortDate.format(dateOnly(data.days.at(-1).day))), details)
-    : empty("No readings in this period.");
-  const coverage = `${observed.length} of ${data.days.length} days`;
-  content.replaceChildren(heading("Trends", coverage, node("div", { class: "controls" }, metric, range)),
-    card(label, muted(["kcal", "protein"].includes(state.metric)
-      ? "Only complete meal days are plotted. Pale marks show missing days."
-      : "Pale marks show days without a reading."), chart));
+    node("tbody", {}, ...days.map(day => node("tr", {},
+      node("th", { scope: "row" }, shortDate.format(dateOnly(day.day))),
+      node("td", {}, day[key] == null ? "No reading" : formatMetric(key, day[key]))))));
+  const detail = node("section", { class: "card trend-detail", id: "trend-detail", tabindex: "-1" },
+    node("div", { class: "section-top" }, node("h2", {}, label), choose),
+    node("p", { class: "chart-summary" }, summary),
+    trendNotes[key] ? muted(trendNotes[key])
+      : nutritionMetrics.has(key) ? muted("Only days with a complete meal log are included.") : null,
+    stats.count ? trendPlot(days, key) : null,
+    key === "balance" && stats.count ? node("div", { class: "chart-footer" },
+      node("p", { class: "balance-legend" }, node("span", { class: "key deficit" }, "Deficit"),
+        node("span", { class: "key surplus" }, "Surplus"),
+        stats.count < days.length ? node("span", { class: "key missing" }, "No value") : null),
+      node("p", { class: "muted" }, `Net in recorded days ${formatMetric(key, Math.round(stats.net))}`)) : null,
+    stats.count ? node("details", {}, node("summary", {}, "Daily values"), table) : null);
+  content.replaceChildren(
+    heading("Trends", `${shortDate.format(dateOnly(days[0].day))} – ${shortDate.format(dateOnly(days.at(-1).day))}`, range),
+    node("div", { class: "trend-grid", "aria-label": "Trend highlights" }, ...highlights),
+    detail);
 }
 
 function renderAgenda(data) {

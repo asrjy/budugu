@@ -155,6 +155,8 @@ Verified food and recipe versions can be scaled without new paid research. USDA 
 
 The optional Mini App opens from the **Dashboard** button in the owner's Budugu chat. Use it to browse meal history, confirm drafts, correct a portion or date, and mark meal slots as skipped. It also shows 7- and 30-day trends, upcoming reminders, commitments, goals, and meal check-in times. Dashboard actions use the same ledger and sync queue as chat and run without model calls.
 
+The top of Today shows logged intake and macros alongside Garmin total burn, the calorie deficit or surplus, and progress toward the step goal when Garmin provides one. Today's balance is provisional. The balance trend uses only past days with a complete meal log and a burn reading. Sleep duration, stress, heart rate, HRV and Body Battery have their own charts. Wake-up Body Battery uses the closest recorded Garmin reading within 15 minutes of sleep end. Dates without a reading appear as gaps.
+
 To preview the screens, run `python scripts/preview_miniapp.py` and open the printed URL. The preview uses an in-memory sample ledger. Add `--port 18775` if the default port is in use.
 
 To enable the Mini App on an existing Hermes worker:

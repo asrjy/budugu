@@ -10,9 +10,21 @@ from .personal import find, goal_progress
 
 HEALTH_LABELS = {
     'Garmin Steps': 'steps',
+    'Garmin Total Burn (kcal)': 'burn',
+    'Garmin Active Burn (kcal)': 'active_burn',
+    'Garmin Avg Stress': 'stress',
     'Garmin Resting HR (bpm)': 'resting_hr',
 }
 NUTRIENTS = ('kcal', 'protein', 'carbs', 'fat', 'fiber')
+RECOVERY_METRICS = (
+    'sleep_minutes', 'sleep_score', 'deep_sleep_minutes', 'rem_sleep_minutes',
+    'hrv', 'body_battery_wake', 'body_battery_max', 'body_battery_min',
+)
+
+
+def calorie_balance(totals, metrics):
+    burn = metrics.get('burn')
+    return round(totals['kcal'] - burn, 1) if burn is not None else None
 
 
 def meal_view(row):
@@ -29,6 +41,7 @@ def meal_view(row):
 
 def day_view(store, day, today):
     meals, activities = [], []
+    metrics = {}
     entries = store.db.execute("""
         SELECT entries.*, trackers.label AS tracker_label FROM entries
         LEFT JOIN trackers ON entries.tracker_id = trackers.id
@@ -39,14 +52,23 @@ def day_view(store, day, today):
             # Use the same row columns as the write-side revision check.
             meals.append(meal_view({k: row[k] for k in row.keys() if k != 'tracker_label'}))
         elif row['kind'] in ('track', 'note'):
-            activities.append({'label': row['tracker_label'] or 'Note', 'value': json.loads(row['body'])})
+            label, value = row['tracker_label'], json.loads(row['body'])
+            if label in HEALTH_LABELS and type(value) in (int, float):
+                metrics[HEALTH_LABELS[label]] = value
+            else:
+                activities.append({'label': label or 'Note', 'value': value})
     drafts = store.db.execute("""
         SELECT id, body FROM pending WHERE kind='meal'
         AND created >= datetime('now','-7 days') AND json_extract(body,'$.day')=?
         ORDER BY id
     """, (day,))
+    nutrition = resolution(store, day, today)
+    totals = store.totals(day)
+    if meals or nutrition['complete']:
+        metrics['balance'] = calorie_balance(totals, metrics)
+    metrics['step_goal'] = store.get('garmin_step_goal:' + day)
     return {
-        'day': day, 'nutrition': resolution(store, day, today), 'totals': store.totals(day),
+        'day': day, 'nutrition': nutrition, 'totals': totals, 'metrics': metrics,
         'meals': meals, 'drafts': [meal_view(row) for row in drafts], 'activities': activities,
         'recovery': [dict(row) for row in store.db.execute(
             "SELECT metric,value,unit FROM recovery_readings WHERE day=? ORDER BY metric", (day,)
@@ -59,22 +81,27 @@ def trend_days(store, today, length):
     days = {
         (start + timedelta(days=i)).isoformat(): {} for i in range(length)
     }
-    for day, values in days.items():
-        if resolution(store, day)['complete']:
-            totals = store.totals(day)
-            values.update(kcal=totals['kcal'], protein=totals['protein'])
-    for row in store.db.execute("""
+    tracker_params = ','.join('?' for _ in HEALTH_LABELS)
+    for row in store.db.execute(f"""
         SELECT day, label, body FROM entries JOIN trackers ON tracker_id=trackers.id
-        WHERE day BETWEEN ? AND ? AND label IN (?,?)
+        WHERE day BETWEEN ? AND ? AND label IN ({tracker_params})
     """, (start.isoformat(), today.isoformat(), *HEALTH_LABELS)):
         value = json.loads(row['body'])
         if type(value) in (float, int):
             days[row['day']][HEALTH_LABELS[row['label']]] = value
-    for row in store.db.execute("""
+    recovery_params = ','.join('?' for _ in RECOVERY_METRICS)
+    for row in store.db.execute(f"""
         SELECT day, metric, value FROM recovery_readings WHERE day BETWEEN ? AND ?
-        AND metric IN ('sleep_minutes', 'hrv', 'body_battery_max')
-    """, (start.isoformat(), today.isoformat())):
+        AND metric IN ({recovery_params})
+    """, (start.isoformat(), today.isoformat(), *RECOVERY_METRICS)):
         days[row['day']][row['metric']] = row['value']
+    for day, values in days.items():
+        if resolution(store, day)['complete']:
+            totals = store.totals(day)
+            values.update(totals)
+            # Current-day Garmin burn is still accumulating, even after meals are resolved.
+            if day < today.isoformat() and (balance := calorie_balance(totals, values)) is not None:
+                values['balance'] = balance
     return [{'day': day, **values} for day, values in days.items()]
 
 
