@@ -63,11 +63,13 @@ def render(now, snapshot_path, query='', *, closed=False):
                 if type(value) is not int or value < 0:
                     raise ValueError()
                 totals[source] += value
+                remaining = value
                 for name, amount in days[key].get('accounts', {}).get(source, {}).items():
-                    if type(amount) is not int or amount < 0:
+                    if type(amount) is not int or not 0 <= amount <= remaining:
                         raise ValueError()
+                    remaining -= amount
                     accounts[source][name] = accounts[source].get(name, 0) + amount
-    except (OSError, ValueError, KeyError, TypeError):
+    except (AttributeError, OSError, ValueError, KeyError, TypeError):
         return 'Fold spending data is unavailable or out of date.'
     total = sum(totals.values())
     if not total:
@@ -82,7 +84,7 @@ def render(now, snapshot_path, query='', *, closed=False):
             if amount:
                 lines.append(f'  {name} · ₹{Decimal(amount) / 100:,.2f}')
         remainder = totals[source] - sum(named.values())
-        if named and remainder > 0:
+        if remainder > 0:
             lines.append(f'  Account details unavailable · ₹{Decimal(remainder) / 100:,.2f}')
     lines.append(f'Fold-linked accounts only · as of {checked:%d %b %H:%M}')
     return '\n'.join(lines)
@@ -97,7 +99,7 @@ def daily_report(store, now):
         checked, data = load(now, snapshot)
         yesterday = (now.date()-timedelta(days=1)).isoformat()
         ready = checked.date() == now.date() and yesterday in data.get('days', {})
-    except (OSError, ValueError, TypeError, KeyError):
+    except (AttributeError, OSError, ValueError, TypeError, KeyError):
         ready = False
     if not ready and now.minute < 5:
         return

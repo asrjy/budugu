@@ -2,8 +2,10 @@
 # requires-python = ">=3.11"
 # dependencies = ["mcp==2.4.1", "keyring>=25,<26"]
 # ///
-"""Read Fold on the Mac and output only aggregate spending in paisa."""
+"""Read Fold on the VM or Mac and output only aggregate spending in paisa."""
 import asyncio
+import hashlib
+from collections import Counter
 import json
 import os
 import sys
@@ -13,14 +15,12 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 from pathlib import Path
 
-from mcp import Client
-from mcp.types import TextContent
-from mcp.client.oauth import BrowserAuth, FileOAuthStore, ServerSettings
 
 SERVER_URL = 'https://mcp.fold.money/mcp'
 
 
 def fold_auth():
+    from mcp.client.oauth import BrowserAuth, FileOAuthStore, ServerSettings
     directory = os.environ.get('BUDUGU_FOLD_OAUTH_DIR')
     if not directory:
         sys.path.insert(0, os.environ.get('BUDUGU_FOLD_SCRIPTS', os.path.expanduser('~/Documents/Dev/money')))
@@ -40,6 +40,7 @@ def fold_auth():
 
 
 async def call_fold_tool(client, name, arguments):
+    from mcp.types import TextContent
     result = await client.call_tool(name, arguments)
     if result.is_error:
         raise RuntimeError('Fold rejected its read request.')
@@ -52,9 +53,26 @@ async def call_fold_tool(client, name, arguments):
 INDIA = ZoneInfo('Asia/Kolkata')
 
 
-async def snapshot(now, previous=None):
+def fold_client():
+    from mcp import Client
+    return Client(SERVER_URL, auth=fold_auth())
+
+
+def account_label(names, counts, source, identity):
+    name = names.get((source, identity))
+    if name and counts[source, name] == 1:
+        return name
+    fallback = 'Unknown bank account' if source == 'bank' else 'Unknown card'
+    if not identity:
+        return name or fallback
+    # Distinguish identical labels without exposing raw Fold identifiers.
+    tag = hashlib.sha256(str(identity).encode()).hexdigest()[:8]
+    return f'{name or fallback} #{tag}'
+
+
+async def snapshot(now, previous=None, *, backfill=False):
     day = now.date()
-    first = day - timedelta(days=6 if previous else 89)
+    first = day - timedelta(days=6 if previous and not backfill else 89)
     sources = ('bank', 'credit_card')
     days = { (first + timedelta(days=i)).isoformat(): {**dict.fromkeys(sources, 0), 'accounts': {source: {} for source in sources}}
              for i in range((day-first).days+1) }
@@ -62,7 +80,7 @@ async def snapshot(now, previous=None):
                'limit': 100, 'start_date': (first - timedelta(days=1)).isoformat(),
                'end_date': (day + timedelta(days=1)).isoformat()}
     ids, cursors = set(), set()
-    async with Client(SERVER_URL, auth=fold_auth()) as client:
+    async with fold_client() as client:
         banks = (await call_fold_tool(client, 'list_bank_accounts', {}))['accounts'] or []
         cards = (await call_fold_tool(client, 'list_credit_cards', {}))['credit_cards'] or []
         names = {}
@@ -76,6 +94,7 @@ async def snapshot(now, previous=None):
                 suffix = str(item.get(mask) or '')[-4:]
                 if identity and name:
                     names[source, identity] = name + (f' •{suffix}' if len(suffix) == 4 and suffix.isdecimal() else '')
+        counts = Counter((source, name) for (source, _), name in names.items())
         for source in sources:
             filters['sources'] = [source]
             filters.pop('cursor', None)
@@ -98,10 +117,9 @@ async def snapshot(now, previous=None):
                         continue
                     paisa = int((abs(amount) * 100).quantize(Decimal('1')))
                     days[local_day][source] += paisa
-                    label = names.get((source, row['account_id']))
-                    if label:
-                        breakdown = days[local_day]['accounts'][source]
-                        breakdown[label] = breakdown.get(label, 0) + paisa
+                    label = account_label(names, counts, source, row.get('account_id'))
+                    breakdown = days[local_day]['accounts'][source]
+                    breakdown[label] = breakdown.get(label, 0) + paisa
                     ids.add(row['id'])
                 cursor = page['next_cursor']
                 if not cursor:
@@ -119,11 +137,10 @@ if __name__ == '__main__':
     try:
         filename = os.environ.get('BUDUGU_FOLD_OUTPUT')
         previous = None
-        if filename and Path(filename).is_file() and '--backfill' not in sys.argv:
+        if filename and Path(filename).is_file():
             previous = json.loads(Path(filename).read_bytes()).get('days')
-            if previous and not any('accounts' in day for day in previous.values()):
-                previous = None
-        result = asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA), previous),
+        backfill = '--backfill' in sys.argv or not any('accounts' in d for d in (previous or {}).values())
+        result = asyncio.run(asyncio.wait_for(snapshot(datetime.now(INDIA), previous, backfill=backfill),
                                               timeout=300 if '--authorize' in sys.argv else 40))
         payload = json.dumps(result)
         if filename:
