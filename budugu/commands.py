@@ -21,7 +21,7 @@ def render(assistant, command, now, operation_id=None, args=''):
     day=now.date()
     if command=='money':
         from .money import render as money_summary
-        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'), args)
+        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'), args, store=store)
     if command=='today':
         key=day.isoformat()
         result=resolution(store,key,key)
