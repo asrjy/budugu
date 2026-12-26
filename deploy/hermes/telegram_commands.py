@@ -15,7 +15,7 @@ COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker
     ('spend','Actual AI spending and allowance'),('status','Budugu and integration health'),
     ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
     ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
-    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'))
+    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'),('study','Study plan and available time'))
 
 
 def owner_message(message):
@@ -33,7 +33,7 @@ def request_command(command,operation_id=None,args=''):
         secret = (home/'bridge.key').read_text().strip()
         url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
         payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
-        if command=='money':
+        if command in ('money','study'):
             payload['args'] = args
         request = Request(url+'/ledger',data=json.dumps(payload).encode(),
                           headers={'Content-Type':'application/json','Authorization':'Bearer '+secret})

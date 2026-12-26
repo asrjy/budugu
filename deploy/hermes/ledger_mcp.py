@@ -451,5 +451,35 @@ def calculate_portions(items: list[dict]) -> dict:
     return call('calculate_portions',items=items)
 
 
+@mcp.tool()
+def study_plan(action: str = '', value: str = '', operation_id: str = '') -> dict:
+    """Get the Spaced Sets plan or act on the user's explicit learning preference.
+
+    Empty action reads the plan. Setup value is 'WEEKDAY WEEKEND' minutes. Time
+    value is minutes for today. Focus, pause, and resume take an existing source
+    name. Later takes HH:MM in the user's local time. New offers an unseen card
+    from the library. Skip ends prompts today. Prefer the web link for review.
+    """
+    allowed = {'', 'setup', 'time', 'focus', 'pause', 'resume', 'later', 'new', 'skip'}
+    if action not in allowed:
+        return {'error':'Unknown study command.'}
+    return call('command',command='study',args=f'{action} {value}'.strip(),
+                operation_id=operation_id or uuid.uuid4().hex)
+
+
+@mcp.tool()
+def study_card(action: str, fields: dict, explicit: bool = False, operation_id: str = '') -> dict:
+    """Search, create, or edit owner study cards. Set explicit only for a direct user request.
+
+    Search fields use query. Create accepts title, optional url, source and notes.
+    Edit requires card_id and version from search. Send only changed fields.
+    Use append_note or append_reference to preserve existing material. Ask about
+    ambiguous targets. When proposing a change return the draft and approval
+    command to the owner. Never grade or change due dates.
+    """
+    return call('study_card',action=action,fields=fields,explicit=explicit,
+                operation_id=operation_id or uuid.uuid4().hex)
+
+
 if __name__=='__main__':
     mcp.run(transport='stdio')

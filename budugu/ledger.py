@@ -184,6 +184,12 @@ def dispatch(assistant, request, now, workbook=None, notion=None):
     if method=='dashboard':
         from .miniapp_data import dispatch_dashboard
         return dispatch_dashboard(assistant,request,now)
+    if method=='study_card':
+        from .study import card_change, request as study_request
+        if request['action']=='search':
+            return study_request('search',request.get('fields',{}))
+        return card_change(assistant.store,request['action'],request.get('fields',{}),
+                           request.get('operation_id'),request.get('explicit') is True)
     if method=='command':
         return {'message':render_command(assistant,request['command'],now,request.get('operation_id'),request.get('args',''))}
     if method=='refresh_garmin':

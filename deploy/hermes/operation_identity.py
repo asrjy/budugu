@@ -4,7 +4,7 @@ import hashlib
 import json
 
 message_identity = contextvars.ContextVar('budugu_message_identity', default='')
-MUTATIONS = {'apply_action','log_meal','move_entry','meal_skip','undo_change','resolve_projection','save_record','change_record_status','delete_record',
+MUTATIONS = {'study_card','study_plan','apply_action','log_meal','move_entry','meal_skip','undo_change','resolve_projection','save_record','change_record_status','delete_record',
              'learn_preference','forget_learning','validate_workflow','execute_workflow','record_failure','observe_workflow'}
 
 

@@ -36,3 +36,4 @@ budugu = ["miniapp_assets/*.html", "miniapp_assets/*.css", "miniapp_assets/*.js"
 "share/budugu/hermes/skills/notion-tracker" = ["deploy/hermes/skills/notion-tracker/SKILL.md"]
 
 "share/budugu/hermes/skills/personal-assistant" = ["deploy/hermes/skills/personal-assistant/SKILL.md"]
+"share/budugu/hermes/skills/spaced-sets" = ["deploy/hermes/skills/spaced-sets/SKILL.md"]

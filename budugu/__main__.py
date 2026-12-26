@@ -29,6 +29,7 @@ from .budget_forecast import check as check_budget
 from .recovery import RecoverySync
 from .meal_days import checkins as meal_checkins
 from .health import check as check_health
+from . import study
 
 
 log = logging.getLogger('budugu')
@@ -163,6 +164,7 @@ def run():
     sync_retry = 5
     outgoing_after = 0
     outgoing_retry = 5
+    study_retry_after = 0
     health_after = 0
     personal_after = 0
     budget_after = 0
@@ -184,6 +186,7 @@ def run():
             if time.monotonic()>=personal_after:
                 tick_personal(store,now)
                 meal_checkins(store,now)
+                study.tick(store,now)
                 personal_after = time.monotonic()+30
             if time.monotonic()>=budget_after:
                 check_budget(store,model,now)
@@ -235,13 +238,23 @@ def run():
         if owner and time.monotonic()>=outgoing_after:
             for row in list(store.db.execute('SELECT * FROM outbox ORDER BY id LIMIT 12')):
                 try:
-                    tg.api('sendMessage',chat_id=owner,text=row['body'],
-                           **({'reply_markup':json.loads(row['markup'])} if row['markup'] and not bridge else {}))
+                    if row['study_delivery']:
+                        if time.monotonic() < study_retry_after:
+                            continue
+                        message = study.delivery(store,row['study_delivery'],datetime.now(ZONE))
+                        if message:
+                            tg.api('sendMessage',chat_id=owner,**message)
+                    else:
+                        tg.api('sendMessage',chat_id=owner,text=row['body'],
+                               **({'reply_markup':json.loads(row['markup'])} if row['markup'] and not bridge else {}))
                     with store.db:
                         store.db.execute('DELETE FROM outbox WHERE id=?',(row['id'],))
                     outgoing_retry = 5
-                except RemoteError as exc:
+                except (RemoteError, ValueError) as exc:
                     log.warning('%s',exc)
+                    if row['study_delivery']:
+                        study_retry_after = time.monotonic()+30
+                        continue
                     outgoing_after = time.monotonic()+outgoing_retry
                     outgoing_retry = min(outgoing_retry*2,300)
                     break
