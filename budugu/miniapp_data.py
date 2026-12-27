@@ -120,16 +120,18 @@ def weekly_view(assistant, day, now):
     latest = latest_closed_week(now)
     end = week_end_for_day(min(day, latest))
     published = getattr(assistant, 'dashboard_weekly', None)
-    rows = None
+    summary = {}
     if published:
         try:
-            rows = published(assistant.store, end)
+            summary = published(assistant.store, end)
         except RemoteError:
             pass  # History can still show the local ledger offline.
+    rows = summary.get('rows')
     return {
         'start': (end - timedelta(days=6)).isoformat(), 'end': end.isoformat(),
         'latest': latest.isoformat(), 'published': bool(rows),
         'rows': rows or local_weekly_rows(assistant.store, end),
+        'coach_notes': summary.get('coach_notes', []),
     }
 
 

@@ -270,8 +270,11 @@ function renderWeekly(data) {
   const table = node("table", { class: "weekly-summary" },
     node("tbody", {}, ...data.rows.map(([name, value]) => node("tr", {},
       node("th", { scope: "row" }, name), node("td", {}, value)))));
+  const coach = data.coach_notes?.length ? card("Coach · workouts",
+    node("ul", { class: "coach-notes" }, ...data.coach_notes.map(text => node("li", {}, text)))) : null;
   content.replaceChildren(heading("History", range, historyControls(data.end, data.latest)),
-    card("Weekly summary", data.published ? null : muted("Calculated from local tracker entries."), table));
+    node("div", { class: "stack" },
+      card("Weekly summary", data.published ? null : muted("Calculated from local tracker entries."), table), coach));
 }
 
 function renderDay(data) {

@@ -14,11 +14,12 @@ from budugu.garmin import GarminSync
 from budugu.ledger import dispatch
 from budugu.miniapp import MiniAppServer, validate_launch
 from budugu.notes import format_note
-from budugu.notion import daily_values, entry_values
+from budugu.notion import daily_values, entry_values, rich_text
 from budugu.notion_blocks import plain_text, timestamped_rich_text
 from budugu.personal import save
 from budugu.recovery import BODY_BATTERY_PATH, WAKE_WINDOW_MS, RecoverySync, import_sleep, import_wake_battery, save as save_reading
 from budugu.store import Store
+from budugu.weekly import WeeklySummarySync
 
 NOW = datetime(2026, 12, 24, 18, tzinfo=ZONE)
 TOKEN = 'fixture-token'
@@ -125,7 +126,7 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(self.call('trends')['days'][-1]['kcal'], 200)
 
     def test_weekly_history_uses_latest_closed_week_or_selected_past_week(self):
-        published = Mock(return_value=[['Workouts done', '4']])
+        published = Mock(return_value={'rows': [['Workouts done', '4']]})
         self.assistant.dashboard_weekly = published
         latest = self.call('weekly')
         self.assertEqual((latest['start'], latest['end'], latest['latest']),
@@ -140,6 +141,35 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual((past['start'], past['end']), ('2026-12-06', '2026-12-12'))
         self.assertFalse(past['published'])
         self.assertEqual(dict(past['rows'])['Step goal days'], '1 / 1 recorded days')
+
+    def test_weekly_history_reads_coach_note_even_when_summary_rows_are_cached(self):
+        notion, page = Mock(), Mock()
+        notion.parent = 'parent'
+        heading = {'type': 'heading_3', 'heading_3': {'rich_text': rich_text(
+            'Weekly summary · 13 Dec 2026 – 19 Dec 2026')}}
+        table = {'type': 'table', 'id': 'weekly', 'table': {'table_width': 2}}
+        toggle = {'type': 'toggle', 'id': 'coach', 'toggle': {
+            'rich_text': rich_text('Coach · workouts')}}
+        bullet = {'type': 'bulleted_list_item', 'bulleted_list_item': {
+            'rich_text': rich_text('Add a second leg day.')}}
+        notion.paginate.side_effect = [[heading, table, toggle], [bullet]]
+        self.store.set('weekly_summary:2026-12-19', [['Workouts done', '4']])
+        sync = WeeklySummarySync(notion, Mock(), page)
+        self.assistant.dashboard_weekly = sync.published_summary
+        result = self.call('weekly')
+        self.assertEqual(result.get('coach_notes'), ['Add a second leg day.'])
+        self.assertTrue(result['published'])
+        page.table_rows.assert_not_called()
+
+        # The current week can have a table before the coach note is written.
+        notion.paginate.side_effect = [[heading, table, {'type': 'heading_2'}, toggle]]
+        self.assertEqual(self.call('weekly')['coach_notes'], [])
+
+        # Cached totals remain available if Notion cannot load the note.
+        notion.paginate.side_effect = RemoteError('offline')
+        result = self.call('weekly')
+        self.assertTrue(result['published'])
+        self.assertEqual(result['coach_notes'], [])
 
     @patch('budugu.study.configuration', return_value=('https://example.org', 'fixture'))
     @patch('budugu.study.request')

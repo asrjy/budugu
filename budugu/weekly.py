@@ -132,22 +132,44 @@ class WeeklySummarySync:
         self.page = page
         self.retry_after = 0
 
-    def published_rows(self, store, end):
-        """Read an older summary once, including any Hevy and Garmin values."""
+    def published_summary(self, store, end):
+        """Read the weekly table and the coach note published after it."""
         key = 'weekly_summary:' + end.isoformat()
-        saved = store.get(key)
-        if saved is not None or not self.page.uses_blocks(store):
-            return saved
+        summary = {'rows': store.get(key), 'coach_notes': []}
+        try:
+            if self.page.uses_blocks(store):
+                self.read_weekly_section(store, end, key, summary)
+        except RemoteError:
+            # Keep the table available when Notion is temporarily unreachable.
+            pass
+        return summary
+
+    def read_weekly_section(self, store, end, key, summary):
+        blocks = iter(self.notion.paginate('GET', '/blocks/' + self.notion.parent + '/children'))
         found = False
-        for block in self.notion.paginate('GET', '/blocks/' + self.notion.parent + '/children'):
+        for block in blocks:
             if block['type'].startswith('heading_'):
+                if found:
+                    return
                 found = heading_week_end(block) == end.isoformat()
             elif found and block['type'] == 'table' and block['table']['table_width'] == 2:
-                rows = self.page.table_rows(block['id'])
-                if rows and rows[0][1] == HEADERS:
+                if summary['rows'] is None:
+                    rows = self.page.table_rows(block['id'])
+                    if not rows or rows[0][1] != HEADERS:
+                        continue
                     values = [cells for _, cells, _ in rows[1:] if len(cells) == 2]
                     store.set(key, values)
-                    return values
+                    summary['rows'] = values
+                toggle = next(blocks, None)
+                if (toggle and toggle['type'] == 'toggle'
+                        and plain_text(toggle['toggle'].get('rich_text', [])) == 'Coach · workouts'):
+                    children = self.notion.paginate('GET', '/blocks/' + toggle['id'] + '/children')
+                    summary['coach_notes'] = [
+                        text for child in children
+                        if child['type'] in ('bulleted_list_item', 'paragraph')
+                        and (text := plain_text(child[child['type']].get('rich_text', [])).strip())
+                    ]
+                return
 
     def relocate_existing(self,end):
         """Move only the managed summary pair, verifying the copy before archiving."""
