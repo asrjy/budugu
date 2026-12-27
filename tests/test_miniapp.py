@@ -6,9 +6,10 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 from uuid import uuid4
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from budugu.app import Assistant, ZONE
+from budugu.clients import RemoteError
 from budugu.garmin import GarminSync
 from budugu.ledger import dispatch
 from budugu.miniapp import MiniAppServer, validate_launch
@@ -16,7 +17,7 @@ from budugu.notes import format_note
 from budugu.notion import daily_values, entry_values
 from budugu.notion_blocks import plain_text, timestamped_rich_text
 from budugu.personal import save
-from budugu.recovery import import_sleep, import_wake_battery, save as save_reading
+from budugu.recovery import BODY_BATTERY_PATH, WAKE_WINDOW_MS, RecoverySync, import_sleep, import_wake_battery, save as save_reading
 from budugu.store import Store
 
 NOW = datetime(2026, 12, 24, 18, tzinfo=ZONE)
@@ -59,7 +60,7 @@ class TelegramLaunchTests(unittest.TestCase):
             self.assertIn(b'dashboard.js', response.read())
             self.assertEqual(response.headers['Cache-Control'], 'no-store')
             self.assertIn("font-src 'self'", response.headers['Content-Security-Policy'])
-        with urlopen(url + '/budugu/ubuntu-mono-regular.woff2') as response:
+        with urlopen(url + '/budugu/jetbrains-mono.woff2') as response:
             self.assertEqual(response.headers.get_content_type(), 'font/woff2')
             self.assertEqual(response.read(4), b'wOF2')
         headers = {'Content-Type': 'application/json'}
@@ -123,6 +124,47 @@ class DashboardLedgerTests(unittest.TestCase):
         self.write('meal_skip', day=DAY, slot='dinner', skipped=True)
         self.assertEqual(self.call('trends')['days'][-1]['kcal'], 200)
 
+    def test_weekly_history_uses_latest_closed_week_or_selected_past_week(self):
+        published = Mock(return_value=[['Workouts done', '4']])
+        self.assistant.dashboard_weekly = published
+        latest = self.call('weekly')
+        self.assertEqual((latest['start'], latest['end'], latest['latest']),
+                         ('2026-12-13', '2026-12-19', '2026-12-19'))
+        self.assertTrue(latest['published'])
+        self.assertEqual(dict(latest['rows'])['Workouts done'], '4')
+        published.side_effect = RemoteError('offline')
+        self.store.db.execute("INSERT INTO trackers(id,label,kind,position) VALUES (2,'Garmin Steps','number',2)")
+        self.store.set_tracker('2026-12-06', 2, 8800)
+        self.store.set('garmin_step_goal:2026-12-06', 8000)
+        past = self.call('weekly', day='2026-12-06')
+        self.assertEqual((past['start'], past['end']), ('2026-12-06', '2026-12-12'))
+        self.assertFalse(past['published'])
+        self.assertEqual(dict(past['rows'])['Step goal days'], '1 / 1 recorded days')
+
+    @patch('budugu.study.configuration', return_value=('https://example.org', 'fixture'))
+    @patch('budugu.study.request')
+    def test_agenda_shows_pending_plan_without_private_study_state(self, request, configuration):
+        request.return_value = {
+            'configured': True, 'done': False, 'due': 4, 'unseen': 2,
+            'url': 'https://example.org/today', 'all_url': 'https://example.org/?all=1',
+            'active': {'nonce': 'private'}, 'items': [
+                {'title': 'Graph traversal', 'source': 'Algorithms', 'low': 5, 'high': 10, 'id': 9},
+            ],
+        }
+        plan = self.call('agenda')['flashcards']
+        request.assert_called_once_with('plan')
+        self.assertEqual(plan['due'], 4)
+        self.assertEqual(plan['items'], [{'title': 'Graph traversal', 'source': 'Algorithms',
+                                          'low': 5, 'high': 10, 'unseen': False}])
+        self.assertNotIn('active', plan)
+        request.return_value['done'] = True
+        self.assertEqual(self.call('agenda')['flashcards']['items'], [])
+        request.side_effect = RemoteError('offline')
+        save(self.store, 'commitment', 'Call someone', {'deadline': DAY}, NOW)
+        agenda = self.call('agenda')
+        self.assertEqual(agenda['flashcards']['status'], 'unavailable')
+        self.assertEqual(agenda['commitments'][0]['title'], 'Call someone')
+
     def test_agenda_completes_commitment_and_checks_schedule_revision(self):
         save(self.store, 'commitment', 'Call someone', {'deadline': DAY}, NOW)
         agenda = self.call('agenda')
@@ -155,7 +197,7 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(metrics, {'burn':2000, 'active_burn':400, 'steps':6200,
                                    'step_goal':8000, 'balance':-800})
         days = {row['day']:row for row in self.call('trends')['days']}
-        self.assertNotIn('balance', days[DAY])
+        self.assertEqual(days[DAY]['balance'], -800)
         self.assertNotIn('balance', days[incomplete])
         self.assertEqual(days[incomplete]['burn'],2000)
         self.assertEqual(days[balanced]['balance'],0)
@@ -163,17 +205,97 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(days[deficit]['balance'],-200)
         self.assertEqual(days[surplus]['body_battery_wake'],65)
 
+    def test_live_balance_includes_partial_intake_but_does_not_assume_zero_when_missing(self):
+        self.store.db.execute("""INSERT INTO trackers(id,label,kind,position)
+            VALUES (2,'Garmin Total Burn (kcal)','number',2)""")
+        self.store.set_tracker(DAY, 2, 1000)
+        self.assertNotIn('balance', self.call('trends')['days'][-1])
+        self.store.add(DAY, 'meal', {'slot': 'snack', 'name': 'Toast', 'kcal': 120,
+                                     'protein': 4, 'carbs': 20, 'fat': 3})
+        for length in (7, 30):
+            today = self.call('trends', days=length)['days'][-1]
+            self.assertEqual(today['balance'], self.call('day')['metrics']['balance'])
+            self.assertEqual(today['balance'], -880)
+            self.assertNotIn('kcal', today)
+
+    def test_late_watch_sync_populates_today_on_home_and_trends(self):
+        wake = int(NOW.replace(hour=9).timestamp() * 1000)
+        connection = Mock()
+        ready = False
+
+        def get(service, path, params):
+            if path.startswith('/sleep-service/'):
+                return [{'calendarDate': DAY, 'sleepTimeSeconds': 25200,
+                         'sleepEndTimestampGMT': wake}] if ready else []
+            if path.startswith('/hrv-service/'):
+                return {'hrvSummaries': [{'calendarDate': DAY, 'lastNightAvg': 54}] if ready else []}
+            if path == BODY_BATTERY_PATH:
+                return [{'date': DAY, 'bodyBatteryValueDescriptorDTOList': [
+                    {'bodyBatteryValueDescriptorIndex': 0, 'bodyBatteryValueDescriptorKey': 'timestamp'},
+                    {'bodyBatteryValueDescriptorIndex': 1, 'bodyBatteryValueDescriptorKey': 'bodyBatteryLevel'},
+                ], 'bodyBatteryValuesArray': [[wake, 82]]}]
+            return {'data': [{'calendarDate': DAY, 'bodyBattery': {'maxValue': 85}}]}
+
+        connection.get.side_effect = get
+        sync = RecoverySync(connection)
+        self.store.set('recovery_wake_backfilled', WAKE_WINDOW_MS)
+        sync.tick(self.store, NOW.replace(hour=8))
+        ready = True
+        connection.get.reset_mock()
+        sync.tick(self.store, NOW.replace(hour=8, minute=10))
+        connection.get.assert_not_called()
+        sync.tick(self.store, NOW)
+        self.assertEqual(connection.get.call_args_list[0].args[-1], {'startDate': DAY, 'endDate': DAY})
+        connection.get.reset_mock()
+        sync.tick(self.store, NOW + timedelta(hours=1))
+        connection.get.assert_not_called()
+        home = {r['metric']: r['value'] for r in self.call('day')['recovery']}
+        trends = self.call('trends')['days'][-1]
+        for readings in (home, trends):
+            with self.subTest(readings=readings):
+                self.assertEqual(readings['body_battery_max'], 85)
+                self.assertEqual([readings.get(k) for k in ('sleep_minutes', 'hrv', 'body_battery_wake')],
+                                 [420, 54, 82])
+
+    def test_recovery_checks_early_and_refresh_can_bypass_wait_for_late_readings(self):
+        connection = Mock()
+        recovery = RecoverySync(connection)
+        early = NOW.replace(hour=6)
+        connection.get.return_value = None
+        recovery.tick(self.store, early)
+        self.assertEqual(connection.get.call_count, 3)
+        self.assertIsNone(self.store.get('recovery_sync_slot'))
+        wake = int(early.timestamp() * 1000)
+        connection.get.side_effect = [
+            [{'calendarDate': DAY, 'sleepEndTimestampGMT': wake, 'sleepTimeSeconds': 25200}],
+            {'hrvSummaries': [{'calendarDate': DAY, 'lastNightAvg': 60}]},
+            [{'date': DAY, 'bodyBatteryValueDescriptorDTOList': [
+                {'bodyBatteryValueDescriptorIndex': 0, 'bodyBatteryValueDescriptorKey': 'timestamp'},
+                {'bodyBatteryValueDescriptorIndex': 1, 'bodyBatteryValueDescriptorKey': 'bodyBatteryLevel'},
+            ], 'bodyBatteryValuesArray': [[wake, 80]]}],
+        ]
+        self.assertTrue(recovery.refresh_today(self.store, early + timedelta(minutes=5)))
+        self.assertEqual(self.call('trends')['days'][-1]['body_battery_wake'], 80)
+        connection.get.side_effect = [[], {'hrvSummaries': []}, {'data': []}]
+        recovery.tick(self.store, NOW.replace(hour=8))
+        self.assertEqual(self.store.get('recovery_sync_slot'), DAY)
+        self.assertEqual(connection.get.call_args.args[-1], {'startDate': '2026-12-18', 'endDate': DAY})
+
     def test_refresh_fetches_garmin_today_and_replaces_saved_steps(self):
         connection = Mock()
-        connection.get.return_value = {'data':[{'calendarDate':DAY,
+        connection.get.return_value = {'data':[{'calendarDate':DAY, 'bodyBattery': {'maxValue': 89},
             'movement':{'steps':{'value':3210,'goal':7600}},'calories':{'burnedTotal':1700}}]}
         sync = GarminSync(connection, self.store, NOW)
         sync.retry_after = float('inf')
-        self.assistant.dashboard_garmin_refresh = lambda now: sync.refresh_for_dashboard(self.store,now)
+        recovery = RecoverySync(connection)
+        self.assistant.dashboard_garmin_refresh = lambda now: sync.refresh_for_dashboard(self.store,now,recovery)
+        connection.get.side_effect = [connection.get.return_value, [{'calendarDate': DAY, 'sleepTimeSeconds': 24000}],
+                                      {'hrvSummaries': [{'calendarDate': DAY, 'lastNightAvg': 47}]}]
         self.assertTrue(self.call('refresh')['updated'])
-        connection.get.assert_called_once_with('garmin','/usersummary-service/v2/dailysummaries',
-                                               {'startDate':DAY,'endDate':DAY})
+        self.assertEqual(connection.get.call_args_list[0].args, ('garmin','/usersummary-service/v2/dailysummaries',
+                                                                {'startDate':DAY,'endDate':DAY}))
         result = self.call('day')
+        self.assertEqual({r['metric']: r['value'] for r in result['recovery']}, {'sleep_minutes': 400, 'hrv': 47, 'body_battery_max': 89})
         self.assertEqual(result['metrics']['steps'], 3210)
         self.assertEqual(result['metrics']['burn'], 1700)
         self.assertEqual(self.store.get('garmin_page_days'), [DAY])
@@ -201,6 +323,19 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(formatted[0]['annotations'], {'bold':True})
         self.assertEqual(formatted[1]['text']['link'], {'url':'https://example.com'})
         self.assertIsNone(timestamped_rich_text(formatted))
+
+    def test_sparse_garmin_report_shows_offset_for_sample_after_waking(self):
+        wake = int(NOW.replace(hour=8).timestamp() * 1000)
+        report = {'date': DAY, 'bodyBatteryValueDescriptorDTOList': [
+            {'bodyBatteryValueDescriptorIndex': 0, 'bodyBatteryValueDescriptorKey': 'timestamp'},
+            {'bodyBatteryValueDescriptorIndex': 1, 'bodyBatteryValueDescriptorKey': 'bodyBatteryLevel'},
+        ], 'bodyBatteryValuesArray': [[wake - 129 * 60000, 52], [wake + 18 * 60000, 76]]}
+        import_wake_battery(self.store, [report], {DAY: wake})
+        self.assertEqual(self.call('trends')['days'][-1]['body_battery_wake'], 76)
+        self.assertEqual(self.call('day')['wake_offset_minutes'], 18)
+        import_wake_battery(self.store, [report], {DAY: wake - 13 * 60000})
+        self.assertNotIn('body_battery_wake', self.call('trends')['days'][-1])
+        self.assertIsNone(self.call('day')['wake_offset_minutes'])
 
     def test_wake_body_battery_uses_nearest_valid_sample_and_rejects_stale_reading(self):
         wake = 1_798_083_000_000

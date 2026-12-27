@@ -111,12 +111,43 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True,workout_dat
     return rows
 
 
+def local_weekly_rows(store, end):
+    """Use the same targets for weeks without a published summary."""
+    start = end - timedelta(days=6)
+    readings = {}
+    for row in store.db.execute("""
+        SELECT day, label, body FROM entries JOIN trackers ON tracker_id=trackers.id
+        WHERE day BETWEEN ? AND ? AND label IN ('Garmin Steps','Garmin Total Burn (kcal)')
+    """, (start.isoformat(), end.isoformat())):
+        readings.setdefault(row['day'], {})[row['label']] = json.loads(row['body'])
+    workouts = WeeklySummarySync.workout_days(store, start, end)
+    return weekly_rows(store, {}, readings, f'{len(workouts)} logged workout days', end,
+                       include_garmin=bool(readings or store.get('garmin_first_day')))[1:]
+
+
 class WeeklySummarySync:
     def __init__(self,notion,garmin,page):
         self.notion = notion
         self.garmin = garmin
         self.page = page
         self.retry_after = 0
+
+    def published_rows(self, store, end):
+        """Read an older summary once, including any Hevy and Garmin values."""
+        key = 'weekly_summary:' + end.isoformat()
+        saved = store.get(key)
+        if saved is not None or not self.page.uses_blocks(store):
+            return saved
+        found = False
+        for block in self.notion.paginate('GET', '/blocks/' + self.notion.parent + '/children'):
+            if block['type'].startswith('heading_'):
+                found = heading_week_end(block) == end.isoformat()
+            elif found and block['type'] == 'table' and block['table']['table_width'] == 2:
+                rows = self.page.table_rows(block['id'])
+                if rows and rows[0][1] == HEADERS:
+                    values = [cells for _, cells, _ in rows[1:] if len(cells) == 2]
+                    store.set(key, values)
+                    return values
 
     def relocate_existing(self,end):
         """Move only the managed summary pair, verifying the copy before archiving."""
@@ -315,6 +346,7 @@ class WeeklySummarySync:
                 if new_rows:
                     self.notion.api('PATCH','/blocks/'+table+'/children',json={'children':block_batch(new_rows)})
         with store.db:
+            store.set('weekly_summary:' + end.isoformat(), rows[1:])
             known_rows = store.get('weekly_daily_rows',{})
             # Replace row IDs for this week if the day tables were redesigned.
             known_rows = {id:day for id,day in known_rows.items() if not start.isoformat()<=day<=end.isoformat()}

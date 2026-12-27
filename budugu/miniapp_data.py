@@ -3,11 +3,15 @@ import json
 from datetime import date, datetime, timedelta
 from uuid import UUID
 
+from . import study
+from .clients import RemoteError
 from .history import digest, run_once
 from .ledger import move_entry, run_action
 from .meal_days import SLOTS, meal_slot, resolution, set_skipped
 from .notes import format_note
 from .personal import find, goal_progress
+from .store import week_end_for_day
+from .weekly import latest_closed_week, local_weekly_rows
 
 HEALTH_LABELS = {
     'Garmin Steps': 'steps',
@@ -72,6 +76,7 @@ def day_view(store, day, today):
     return {
         'day': day, 'nutrition': nutrition, 'totals': totals, 'metrics': metrics,
         'meals': meals, 'drafts': [meal_view(row) for row in drafts], 'activities': activities,
+        'wake_offset_minutes': store.get('garmin_wake_offset:' + day),
         'recovery': [dict(row) for row in store.db.execute(
             "SELECT metric,value,unit FROM recovery_readings WHERE day=? ORDER BY metric", (day,)
         )],
@@ -98,13 +103,34 @@ def trend_days(store, today, length):
     """, (start.isoformat(), today.isoformat(), *RECOVERY_METRICS)):
         days[row['day']][row['metric']] = row['value']
     for day, values in days.items():
-        if resolution(store, day)['complete']:
-            totals = store.totals(day)
+        complete = resolution(store, day)['complete']
+        if not complete:
+            # Today's balance is provisional, but an empty log does not imply zero intake.
+            if day != today.isoformat() or not any(r['kind'] == 'meal' for r in store.entries(day)):
+                continue
+        totals = store.totals(day)
+        if complete:
             values.update(totals)
-            # Current-day Garmin burn is still accumulating, even after meals are resolved.
-            if day < today.isoformat() and (balance := calorie_balance(totals, values)) is not None:
-                values['balance'] = balance
+        if (balance := calorie_balance(totals, values)) is not None:
+            values['balance'] = balance
     return [{'day': day, **values} for day, values in days.items()]
+
+
+def weekly_view(assistant, day, now):
+    latest = latest_closed_week(now)
+    end = week_end_for_day(min(day, latest))
+    published = getattr(assistant, 'dashboard_weekly', None)
+    rows = None
+    if published:
+        try:
+            rows = published(assistant.store, end)
+        except RemoteError:
+            pass  # History can still show the local ledger offline.
+    return {
+        'start': (end - timedelta(days=6)).isoformat(), 'end': end.isoformat(),
+        'latest': latest.isoformat(), 'published': bool(rows),
+        'rows': rows or local_weekly_rows(assistant.store, end),
+    }
 
 
 def local_deadline(value, now):
@@ -116,7 +142,9 @@ def local_deadline(value, now):
     return deadline.isoformat()
 
 
-def agenda(store, now):
+def agenda(assistant, now):
+    store = assistant.store
+    flashcards = getattr(assistant, 'dashboard_flashcards', study.pending_cards)()
     reminders = store.db.execute('SELECT * FROM reminders ORDER BY due, id')
     commitments = store.db.execute("""
         SELECT id, title, body, updated FROM personal_records WHERE kind='commitment' AND status='open'
@@ -124,6 +152,7 @@ def agenda(store, now):
     """)
     schedule = store.get('meal_checkin_schedule', {})
     return {
+        'flashcards': flashcards,
         'reminders': [{**dict(row), 'due': datetime.fromtimestamp(row['due'], now.tzinfo).isoformat()}
                       for row in reminders],
         'commitments': [{'id': row['id'], 'title': row['title'], 'revision': row['updated'],
@@ -228,13 +257,15 @@ def dispatch_dashboard(assistant, request, now):
     if view == 'day':
         day = iso_day(body.get('day') or today)
         return {**day_view(store, day, today), 'today': today}
+    if view == 'weekly':
+        return weekly_view(assistant, date.fromisoformat(iso_day(body.get('day') or today)), now)
     if view == 'trends':
         days = body.get('days', 7)
         if type(days) is not int or days not in (7, 30):
             raise ValueError('Choose a 7- or 30-day range.')
         return {'days': trend_days(store, now.date(), days)}
     if view == 'agenda':
-        return agenda(store, now)
+        return agenda(assistant, now)
     if view == 'write':
         identity = body.get('operation_id')
         if not isinstance(identity, str) or str(UUID(identity)) != identity:

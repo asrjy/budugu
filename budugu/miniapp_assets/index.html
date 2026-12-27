@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -12,14 +12,15 @@
 <body>
   <div class="shell">
     <header class="top">
-      <div class="brand"><span class="monogram" aria-hidden="true">B</span>Budugu</div>
+      <div class="brand"><span aria-hidden="true">⬡</span>budugu</div>
       <nav aria-label="Dashboard views">
         <button type="button" data-view="today" aria-current="page">Today</button>
         <button type="button" data-view="history">History</button>
         <button type="button" data-view="trends">Trends</button>
         <button type="button" data-view="agenda">Agenda</button>
       </nav>
-      <button type="button" id="refresh" class="secondary" title="Refresh today’s Garmin activity">Refresh</button>
+      <button type="button" id="theme-toggle" class="secondary" aria-label="Switch theme">◐</button>
+      <button type="button" id="refresh" class="secondary" title="Refresh today’s Garmin activity and recovery">Refresh</button>
     </header>
     <p id="notice" role="status" hidden></p>
     <main id="content" aria-busy="true"><p class="empty">Loading dashboard…</p></main>

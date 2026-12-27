@@ -51,6 +51,7 @@ def seed(store, now):
                 save_reading(store, day, 'body_battery_max', 86 + offset % 10, 'points', 'Garmin sample')
                 save_reading(store, day, 'body_battery_min', 13 + offset % 19, 'points', 'Garmin sample')
                 if offset != 5:
+                    store.set('garmin_wake_offset:' + day, 18 if offset == 0 else -4)
                     save_reading(store, day, 'body_battery_wake', 72 + offset * 5 % 23, 'points', 'Garmin sample')
         today = now.date().isoformat()
         store.add(today, 'meal', {'name': 'Oats with banana and whey', 'slot': 'breakfast', 'kcal': 482,
@@ -91,6 +92,13 @@ def main():
         return {'updated': True, 'message': 'Sample Garmin activity readings refreshed.'}
 
     assistant.dashboard_garmin_refresh = sample_refresh
+    assistant.dashboard_flashcards = lambda: {
+        'status': 'ready', 'due': 5, 'unseen': 2, 'url': 'https://example.org/today',
+        'all_url': 'https://example.org/?all=1', 'items': [
+            {'title': 'Binary search', 'source': 'Algorithms', 'low': 5, 'high': 8, 'unseen': False},
+            {'title': 'Cache eviction', 'source': 'Systems', 'low': 8, 'high': 12, 'unseen': True},
+        ],
+    }
     bridge = Bridge('sample bridge', '', ':memory:', port=0)
     dashboard = MiniAppServer(port, TOKEN, OWNER, bridge.request_ledger)
     Thread(target=dashboard.serve_forever, daemon=True).start()

@@ -9,6 +9,7 @@ from datetime import date, timedelta
 from .clients import RemoteError
 from .integrations import CONNECTIONS
 from .managed_page import ManagedPage
+from .recovery import import_daily
 from .notion_blocks import (
     block_batch, plain_text, daily_table_cells, cell_colors, daily_cells_by_header, daily_row, protein_target,
     highlight_daily_tables, heading_day, page_section_position,
@@ -82,16 +83,18 @@ class GarminSync:
                     store.db.execute('UPDATE trackers SET active=0 WHERE id=? AND active=1',
                                      (tracker_ids[label],))
 
-    def fetch_daily(self,start,end):
+    def fetch_summaries(self, start, end):
         result = self.connections.get('garmin',DAILY_PATH,{'startDate':start,'endDate':end})
         rows = result.get('data') if isinstance(result,dict) else None
         if result is None:
             rows = []
         if not isinstance(rows,list):
             raise RemoteError('Garmin returned an unexpected daily summary.')
-        return {row['calendarDate']:measurements(row) for row in rows
-                if isinstance(row,dict) and isinstance(row.get('calendarDate'),str)
-                and start<=row['calendarDate']<=end}
+        return [row for row in rows if isinstance(row,dict) and isinstance(row.get('calendarDate'),str)
+                and start<=row['calendarDate']<=end]
+
+    def fetch_daily(self, start, end):
+        return {row['calendarDate']: measurements(row) for row in self.fetch_summaries(start, end)}
 
     def import_values(self, store, day, values, tracker_ids):
         for label,value in values.items():
@@ -134,26 +137,33 @@ class GarminSync:
         if not self.enabled:
             return 'disconnected', {}
         try:
-            readings = self.fetch_daily(day,day)
+            summaries = self.fetch_summaries(day, day)
         except (RemoteError,ValueError) as exc:
             log.warning('Manual Garmin refresh failed: %s',exc)
             with store.db:
                 store.set('garmin_refresh_pending',True)
             self.retry_after = time.monotonic()+1800
             return 'unreachable', {}
-        values = readings.get(day)
-        if not values:
-            return 'empty', {}
+        values = measurements(summaries[-1]) if summaries else {}
         with store.db:
+            import_daily(store, {'data': summaries}, {day})
+            if not values:
+                return 'empty', {}
             self.import_readings(store,{day:values})
             store.touch(day)
             store.set('garmin_refresh_pending',False)
         self.retry_after = 0
         return 'updated', values
 
-    def refresh_for_dashboard(self, store, now):
+    def refresh_for_dashboard(self, store, now, recovery):
         status, _ = self.refresh_measurements(store, now.date().isoformat())
-        return {'updated':status == 'updated', 'message':REFRESH_MESSAGES[status]}
+        message = REFRESH_MESSAGES[status]
+        ready = recovery.refresh_today(store, now)
+        if ready:
+            message += ' Overnight readings available.'
+        elif status == 'updated':
+            message += ' Still waiting for some overnight readings.'
+        return {'updated': status == 'updated' or ready, 'message': message}
 
     def refresh_now(self,store,now,page=None):
         """Fetch today's readings on demand and synchronize the daily page."""

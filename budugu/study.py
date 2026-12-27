@@ -73,6 +73,26 @@ def request(action, data=None, operation_id=None):
     return result
 
 
+def pending_cards():
+    """Expose just the remaining study plan and review links to Agenda."""
+    if not configuration():
+        return {"status": "disconnected"}
+    try:
+        plan = request("plan")
+        links = {"url": plan["url"], "all_url": plan["all_url"]}
+        if not plan["configured"]:
+            return {"status": "setup", **links}
+        items = [] if plan["done"] else plan["items"]
+        return {
+            "status": "ready", **links, "due": plan["due"], "unseen": plan["unseen"],
+            "items": [{"title": item["title"], "source": item.get("source"),
+                       "unseen": item.get("unseen", False), "low": item["low"], "high": item["high"]}
+                      for item in items],
+        }
+    except (RemoteError, ValueError, TypeError, KeyError, AttributeError):
+        return {"status": "unavailable"}
+
+
 def brief(plan):
     if not plan["configured"]:
         return SETUP

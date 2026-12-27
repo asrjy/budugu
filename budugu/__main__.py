@@ -138,8 +138,9 @@ def run():
     if notion:
         garmin_page = GarminPageSync(notion,garmin)
         weekly = WeeklySummarySync(notion,garmin,garmin_page)
+        assistant.dashboard_weekly = weekly.published_rows
     assistant.garmin_refresh = lambda now: garmin.refresh_now(store,now,garmin_page)
-    assistant.dashboard_garmin_refresh = lambda now: garmin.refresh_for_dashboard(store,now)
+    assistant.dashboard_garmin_refresh = lambda now: garmin.refresh_for_dashboard(store,now,recovery)
     if not bridge and garmin.enabled:
         try:
             commands = [command for command in tg.api('getMyCommands') if command['command']!='garmin']

@@ -10,16 +10,24 @@ const form = document.querySelector("#meal-form");
 const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
 const theme = matchMedia("(prefers-color-scheme: dark)");
-const state = { view: "today", date: "", period: 7, metric: "balance" };
+const state = { view: "today", date: "", weekly: false, week: "", period: 7, metric: "balance" };
 let loading;
 let editing;
 let writing = false;
 
+const themeButton = document.querySelector("#theme-toggle");
+let themeChoice;
+try { themeChoice = localStorage.getItem("budugu-theme"); } catch { /* Storage may be disabled in a WebView. */ }
 function applyTheme() {
-  document.documentElement.dataset.theme = telegram?.initData
-    ? telegram.colorScheme
-    : theme.matches ? "dark" : "light";
+  const scheme = themeChoice || (telegram?.initData ? telegram.colorScheme : theme.matches ? "dark" : "light");
+  document.documentElement.dataset.theme = scheme;
+  themeButton.setAttribute("aria-label", scheme === "dark" ? "Switch to light theme" : "Switch to dark theme");
 }
+themeButton.addEventListener("click", () => {
+  themeChoice = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  applyTheme();
+  try { localStorage.setItem("budugu-theme", themeChoice); } catch { /* Keep the session choice. */ }
+});
 applyTheme();
 theme.addEventListener("change", applyTheme);
 telegram?.onEvent("themeChanged", applyTheme);
@@ -155,14 +163,13 @@ function energyPanel(data) {
 
   return node("section", { class: "hero", "aria-label": "Energy overview" },
     node("div", { class: "hero-top" },
-      node("div", {}, node("h2", {}, label),
-        node("div", { class: "balance-number " + direction }, metricValue(balance, "kcal", signed)),
-        node("p", { class: "hero-note" }, detail)),
-      context ? node("span", { class: "hero-status" }, context) : null),
+      node("div", { class: "balance-number " + direction }, metricValue(balance, "kcal", signed)),
+      node("h2", {}, label, context ? " · " + context : null),
+      node("p", { class: "hero-note" }, detail)),
     node("div", { class: "hero-readouts" },
-      readout("Calories consumed", hasIntake ? totals.kcal : null, "kcal", nutrition.complete ? null : "Logged meals"),
-      readout("Calories burned", burn, "kcal", activeBurn == null ? "Garmin total" : `${numeric(activeBurn)} active kcal`),
-      readout("Steps", steps, "", hasGoal ? `of ${numeric(stepGoal)} goal` : "Garmin steps",
+      readout("Intake", hasIntake ? totals.kcal : null, "kcal", nutrition.complete ? null : "Logged meals"),
+      readout("Burn", burn, "kcal", activeBurn == null ? "Garmin total" : `${numeric(activeBurn)} active`),
+      readout("Steps", steps, "", hasGoal ? `of ${numeric(stepGoal)}` : "Garmin steps",
         hasGoal ? node("progress", { value: Math.min(steps, stepGoal), max: stepGoal,
           "aria-label": "Progress toward step goal" }) : null)),
     node("dl", { class: "macro-grid" }, ...macros));
@@ -170,10 +177,13 @@ function energyPanel(data) {
 
 function wellnessCards(data) {
   const readings = Object.fromEntries(data.recovery.map(item => [item.metric, item.value]));
+  const offset = data.wake_offset_minutes;
+  const timing = offset == null ? "Near wake-up" : offset === 0 ? "At wake-up"
+    : `${Math.abs(offset)}m ${offset < 0 ? "before" : "after"} wake`;
   const tiles = [
-    ["Sleep", readings.sleep_minutes, "", readings.sleep_score != null ? `Sleep score ${numeric(readings.sleep_score)}` : "Garmin sleep", duration],
-    ["Body Battery", readings.body_battery_wake, "/ 100", "Near wake-up"],
-    ["Overnight HRV", readings.hrv, "ms", "Garmin recovery"],
+    ["Sleep", readings.sleep_minutes, "", readings.sleep_score != null ? `Score ${numeric(readings.sleep_score)}` : "Garmin sleep", duration],
+    ["Body Battery", readings.body_battery_wake, "/ 100", timing],
+    ["Overnight HRV", readings.hrv, "ms", "Nightly avg"],
   ];
   return node("section", { class: "wellness-grid", "aria-label": "Activity and recovery overview" },
     ...tiles.map(([label, value, unit, subtitle, formatter]) =>
@@ -225,22 +235,49 @@ form.addEventListener("submit", event => {
 
 const recoveryLabels = {
   deep_sleep_minutes: ["Deep sleep", "", duration], rem_sleep_minutes: ["REM sleep", "", duration],
-  body_battery_max: ["Body Battery peak", "points"], body_battery_min: ["Body Battery low", "points"],
+  body_battery_min: ["Body Battery low", "points"],
 };
+
+function historyControls(day, latest) {
+  const mode = node("div", { class: "range-control", role: "group", "aria-label": "History period" });
+  for (const weekly of [false, true]) {
+    const option = button(weekly ? "Weekly" : "Daily", () => {
+      if (weekly === state.weekly) return;
+      state.weekly = weekly;
+      state.week = state.date;
+      showNotice("");
+      load();
+    }, "range-button");
+    option.setAttribute("aria-pressed", String(weekly === state.weekly));
+    mode.append(option);
+  }
+  const step = state.weekly ? 7 : 1;
+  const period = state.weekly ? "week" : "day";
+  const picker = node("input", { type: "date", "aria-label": "History date", value: day });
+  if (latest) picker.max = latest;
+  picker.addEventListener("change", () => { if (picker.value && picker.validity.valid) navigateDate(picker.value); });
+  const prev = button("‹", () => navigateDate(shiftDay(day, -step)));
+  const next = button("›", () => navigateDate(shiftDay(day, step)));
+  prev.setAttribute("aria-label", "Previous " + period);
+  next.setAttribute("aria-label", "Next " + period);
+  next.disabled = day === latest;
+  return node("div", { class: "controls history-controls" }, mode,
+    node("div", { class: "controls" }, prev, picker, next));
+}
+
+function renderWeekly(data) {
+  const range = shortDate.format(dateOnly(data.start)) + " – " + shortDate.format(dateOnly(data.end));
+  const table = node("table", { class: "weekly-summary" },
+    node("tbody", {}, ...data.rows.map(([name, value]) => node("tr", {},
+      node("th", { scope: "row" }, name), node("td", {}, value)))));
+  content.replaceChildren(heading("History", range, historyControls(data.end, data.latest)),
+    card("Weekly summary", data.published ? null : muted("Calculated from local tracker entries."), table));
+}
 
 function renderDay(data) {
   const { meals, drafts, day, today, activities, recovery } = data;
-  const controls = node("div", { class: "controls" });
-  if (state.view === "history") {
-    const picker = node("input", { type: "date", "aria-label": "History date", value: day });
-    picker.addEventListener("change", () => { if (picker.value) navigateDate(picker.value); });
-    controls.append(button("‹", () => navigateDate(shiftDay(day, -1))), picker,
-      button("›", () => navigateDate(shiftDay(day, 1))));
-    controls.firstChild.setAttribute("aria-label", "Previous day");
-    controls.lastChild.setAttribute("aria-label", "Next day");
-  } else {
-    controls.append(button("View history", () => { state.date = today; selectView("history"); }));
-  }
+  const controls = state.view === "history" ? historyControls(day)
+    : button("View history", () => { state.date = today; state.weekly = false; selectView("history"); });
   const mealRows = meals.map(meal => row(meal.name, [
     meal.slot && capitalize(meal.slot), withUnit(meal.kcal, "kcal"), withUnit(meal.protein, "g protein"),
   ].filter(Boolean).join(" · "), button("Edit", () => editMeal(meal, day), "secondary")));
@@ -275,7 +312,7 @@ const metricGroups = [
   }],
   ["Recovery", {
     sleep_minutes: ["Sleep duration", "", duration], sleep_score: ["Sleep score", "points"],
-    body_battery_wake: ["Body Battery at wake-up", "points"], body_battery_max: ["Body Battery peak", "points"],
+    body_battery_wake: ["Body Battery at wake-up", "points"], body_battery_max: ["Body Battery daily high", "points"],
     body_battery_min: ["Body Battery low", "points"], hrv: ["Overnight HRV", "ms"],
     resting_hr: ["Resting heart rate", "bpm"], deep_sleep_minutes: ["Deep sleep", "", duration],
     rem_sleep_minutes: ["REM sleep", "", duration],
@@ -284,8 +321,9 @@ const metricGroups = [
 const metrics = Object.assign({}, ...metricGroups.map(([, group]) => group));
 const trendHighlights = ["balance", "steps", "sleep_minutes", "body_battery_wake"];
 const trendNotes = {
-  balance: "Logged intake minus Garmin total burn. Only past days with a complete meal log and a burn reading count.",
-  body_battery_wake: "Closest Garmin Body Battery reading within 15 minutes of the recorded end of sleep.",
+  balance: "Logged intake minus Garmin total burn. Today is provisional. Past days require a complete meal log.",
+  body_battery_max: "Highest Body Battery recorded during the day. This may differ from the wake-up reading.",
+  body_battery_wake: "Closest Garmin Body Battery reading within 30 minutes of the recorded end of sleep.",
   burn: "Garmin total burn includes active and resting calories. Today’s reading is still accumulating.",
   steps: "Garmin step count. Today’s reading is still accumulating.",
   active_burn: "Garmin active calories. Today’s reading is still accumulating.",
@@ -365,7 +403,7 @@ function renderTrends(data) {
       "aria-pressed": String(state.metric === key) },
       node("span", { class: "trend-name" }, label),
       node("strong", { class: "trend-value" }, formatMetric(key, stats.average)),
-      node("span", { class: "trend-coverage" }, stats.count ? `Daily average · ${stats.count}/${days.length} days` : "No readings"),
+      node("span", { class: "trend-coverage" }, stats.count ? `Avg · ${stats.count}/${days.length} days` : "No readings"),
       stats.count ? trendPlot(days, key, true) : null);
     tile.addEventListener("click", () => {
       state.metric = key;
@@ -386,7 +424,8 @@ function renderTrends(data) {
   const table = node("table", {},
     node("thead", {}, node("tr", {}, node("th", { scope: "col" }, "Date"), node("th", { scope: "col" }, label))),
     node("tbody", {}, ...days.map(day => node("tr", {},
-      node("th", { scope: "row" }, shortDate.format(dateOnly(day.day))),
+      node("th", { scope: "row" }, shortDate.format(dateOnly(day.day)),
+        key === "balance" && day === days.at(-1) && day.balance != null ? " · so far" : null),
       node("td", {}, day[key] == null ? "No reading" : formatMetric(key, day[key]))))));
   const detail = node("section", { class: "card trend-detail", id: "trend-detail", tabindex: "-1" },
     node("div", { class: "section-top" }, node("h2", {}, label), choose),
@@ -404,6 +443,20 @@ function renderTrends(data) {
     heading("Trends", `${shortDate.format(dateOnly(days[0].day))} – ${shortDate.format(dateOnly(days.at(-1).day))}`, range),
     node("div", { class: "trend-grid", "aria-label": "Trend highlights" }, ...highlights),
     detail);
+}
+
+function flashcardPanel(plan) {
+  const title = "Pending flashcards";
+  if (plan.status === "disconnected") return card(title, empty("Spaced Sets is not connected."));
+  if (plan.status === "unavailable") return card(title, empty("Couldn’t load Spaced Sets. Try Refresh."));
+  const link = (label, href) => node("a", { href, target: "_blank", rel: "noopener noreferrer", class: "secondary" }, label);
+  if (plan.status === "setup") return card(title, link("Set up Spaced Sets", plan.url));
+  const items = plan.items.map(item => row(item.title, [
+    item.source, item.unseen ? "New" : "Review", `${item.low}–${item.high} min`,
+  ].filter(Boolean).join(" · ")));
+  return card(title, muted(`${plan.due} reviews due · ${plan.unseen} unseen`),
+    ...items, items.length ? null : empty("No cards left in today’s plan."),
+    node("div", { class: "actions study-links" }, link("Today’s plan", plan.url), link("All due", plan.all_url)));
 }
 
 function renderAgenda(data) {
@@ -427,16 +480,18 @@ function renderAgenda(data) {
     save({ action: "meal_checkins", schedule: Object.fromEntries([...new FormData(schedule)].filter(pair => pair[1])),
       revision: data.checkins_revision }, submit);
   });
-  content.replaceChildren(heading("Agenda", "Commitments, reminders and goals"),
+  content.replaceChildren(heading("Agenda", ""),
     node("div", { class: "layout" },
-      node("div", { class: "stack" }, card("Commitments", ...(commitments.length ? commitments : [empty("All caught up.")])),
+      node("div", { class: "stack" }, flashcardPanel(data.flashcards),
+        card("Commitments", ...(commitments.length ? commitments : [empty("All caught up.")])),
         card("Reminders", ...(reminders.length ? reminders : [empty("No reminders scheduled.")]))),
       node("div", { class: "stack" }, card("Goals", ...(goals.length ? goals : [empty("No active goals.")])),
         card("Meal check-ins", schedule))));
 }
 
 function navigateDate(day) {
-  state.date = day;
+  if (state.weekly) state.week = day;
+  else state.date = day;
   showNotice("");
   load();
 }
@@ -458,11 +513,13 @@ async function load() {
   content.setAttribute("aria-busy", "true");
   try {
     const view = state.view;
-    const body = view === "trends" ? { view, days: state.period }
+    const body = view === "history" && state.weekly ? { view: "weekly", day: state.week }
+      : view === "trends" ? { view, days: state.period }
       : view === "agenda" ? { view } : { view: "day", day: view === "history" ? state.date : "" };
     const data = await api(body, controller.signal);
     if (controller.signal.aborted) return;
-    if (view === "agenda") renderAgenda(data);
+    if (body.view === "weekly") renderWeekly(data);
+    else if (view === "agenda") renderAgenda(data);
     else if (view === "trends") renderTrends(data);
     else {
       if (view === "history") state.date = data.day;
@@ -496,5 +553,5 @@ async function refreshDashboard(event) {
 
 for (const tab of document.querySelectorAll("nav button")) tab.addEventListener("click", () => selectView(tab.dataset.view));
 document.querySelector("#refresh").addEventListener("click", refreshDashboard);
-if (localPreview) document.querySelector(".brand").append(node("small", { class: "muted" }, "Sample data"));
+if (localPreview) document.querySelector(".brand").append(node("small", { class: "muted" }, "demo"));
 load();

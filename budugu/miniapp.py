@@ -14,9 +14,8 @@ ASSETS = {
     '': ('index.html', 'text/html; charset=utf-8'),
     'dashboard.css': ('dashboard.css', 'text/css; charset=utf-8'),
     'dashboard.js': ('dashboard.js', 'text/javascript; charset=utf-8'),
-    'ubuntu-mono-regular.woff2': ('ubuntu-mono-regular.woff2', 'font/woff2'),
-    'ubuntu-mono-bold.woff2': ('ubuntu-mono-bold.woff2', 'font/woff2'),
-    'ubuntu-mono-license.txt': ('ubuntu-mono-license.txt', 'text/plain; charset=utf-8'),
+    'jetbrains-mono.woff2': ('jetbrains-mono.woff2', 'font/woff2'),
+    'jetbrains-mono-license.txt': ('jetbrains-mono-license.txt', 'text/plain; charset=utf-8'),
 }
 MAX_REQUEST = 8192
 AUTH_LIFETIME = 3600

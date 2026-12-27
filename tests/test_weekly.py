@@ -77,6 +77,28 @@ class WeeklySummaryTests(unittest.TestCase):
         self.assertEqual([plain_text(cell) for cell in cells],['Workouts done','3'])
         self.assertEqual(store.get('weekly_daily_rows'),{'data':'2026-12-19'})
 
+        self.assertEqual(dict(sync.published_rows(store, date(2026, 12, 19)))['Workouts done'], '3')
+        notion.paginate.assert_called_once()
+
+    def test_history_recovers_preexisting_published_week_once(self):
+        store = Store(':memory:')
+        self.addCleanup(store.db.close)
+        notion, page = Mock(), Mock()
+        notion.parent = 'parent'
+        notion.paginate.return_value = [
+            {'type': 'heading_3', 'heading_3': {
+                'rich_text': rich_text('Weekly summary · 13 Dec 2026 – 19 Dec 2026')}},
+            {'type': 'table', 'id': 'older', 'table': {'table_width': 2}},
+        ]
+        page.table_rows.return_value = [('header', ['Weekly target', 'Value'], []),
+                                        ('workouts', ['Workouts done', '5'], [])]
+        sync = WeeklySummarySync(notion, Mock(), page)
+        for _ in range(2):
+            self.assertEqual(sync.published_rows(store, date(2026, 12, 19)), [['Workouts done', '5']])
+        page.table_rows.assert_called_once_with('older')
+        notion.paginate.assert_called_once()
+        notion.api.assert_not_called()
+
     def test_relocation_verifies_the_copied_summary_before_archiving_only_the_old_pair(self):
         notion = Mock()
         notion.parent = 'parent'
