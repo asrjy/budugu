@@ -195,8 +195,19 @@ th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px; }
 .weekly-summary th { font-weight: 500; }
 .weekly-summary td { padding-left: 12px; text-align: right; font-variant-numeric: tabular-nums; }
 .weekly-summary tr:last-child > * { border-bottom: 0; }
-.coach-notes { margin: 0; padding-inline-start: 1.4rem; font-size: .85rem; overflow-wrap: anywhere; }
-.coach-notes li + li { margin-top: .75rem; }
+.coach-overview, .coach-notes { font-size: .86rem; overflow-wrap: anywhere; }
+.coach-overview + .coach-overview { margin-top: .5rem; }
+.coach-review { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: .75rem; }
+.coach-review > section { flex: 1 1 16rem; }
+.coach-section { border: 1px solid var(--line); border-radius: var(--radius); padding: .85rem; }
+.coach-section h3 { font-weight: 700; margin-bottom: .45rem; }
+.coach-plan { background: var(--soft); margin-top: .75rem; }
+.coach-plan h3, .coach-notes li::marker { color: var(--accent-hover); }
+.coach-notes { margin: 0; padding-inline-start: 1.4rem; }
+.coach-notes li + li { margin-top: .5rem; }
+.coach-details { border-top: 1px solid var(--line); padding-top: .75rem; }
+.coach-details summary { min-height: 30px; color: var(--muted); }
+.coach-details .coach-notes { margin-top: .25rem; }
 #notice, #editor-error { color: var(--error); background: var(--soft); border-radius: var(--radius); padding: 9px 13px; }
 #notice { margin-top: 14px; }
 #notice.success { color: var(--ink); }
