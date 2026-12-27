@@ -153,21 +153,21 @@ class WeeklySummarySync:
                     return
                 found = heading_week_end(block) == end.isoformat()
             elif found and block['type'] == 'table' and block['table']['table_width'] == 2:
-                if summary['rows'] is None:
-                    rows = self.page.table_rows(block['id'])
-                    if not rows or rows[0][1] != HEADERS:
-                        continue
-                    values = [cells for _, cells, _ in rows[1:] if len(cells) == 2]
+                rows = self.page.table_rows(block['id'])
+                if not rows or rows[0][1] != HEADERS:
+                    continue
+                values = [cells for _, cells, _ in rows[1:] if len(cells) == 2]
+                if values != summary['rows']:
                     store.set(key, values)
-                    summary['rows'] = values
+                summary['rows'] = values
                 toggle = next(blocks, None)
                 if (toggle and toggle['type'] == 'toggle'
                         and plain_text(toggle['toggle'].get('rich_text', [])) == 'Coach · workouts'):
                     children = self.notion.paginate('GET', '/blocks/' + toggle['id'] + '/children')
                     summary['coach_notes'] = [
-                        text for child in children
-                        if child['type'] in ('bulleted_list_item', 'paragraph')
-                        and (text := plain_text(child[child['type']].get('rich_text', [])).strip())
+                        {'type': child['type'], 'text': plain_text(child[child['type']].get('rich_text', []))}
+                        for child in children
+                        if child['type'] in ('heading_3', 'paragraph', 'bulleted_list_item', 'numbered_list_item')
                     ]
                 return
 

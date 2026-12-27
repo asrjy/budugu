@@ -142,7 +142,7 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertFalse(past['published'])
         self.assertEqual(dict(past['rows'])['Step goal days'], '1 / 1 recorded days')
 
-    def test_weekly_history_reads_coach_note_even_when_summary_rows_are_cached(self):
+    def test_weekly_history_returns_notion_blocks_in_order_and_reads_current_rows(self):
         notion, page = Mock(), Mock()
         notion.parent = 'parent'
         heading = {'type': 'heading_3', 'heading_3': {'rich_text': rich_text(
@@ -152,14 +152,22 @@ class DashboardLedgerTests(unittest.TestCase):
             'rich_text': rich_text('Coach · workouts')}}
         bullet = {'type': 'bulleted_list_item', 'bulleted_list_item': {
             'rich_text': rich_text('Add a second leg day.')}}
-        notion.paginate.side_effect = [[heading, table, toggle], [bullet]]
+        coach_heading = {'type': 'heading_3', 'heading_3': {'rich_text': rich_text('Next week')}}
+        action = {'type': 'numbered_list_item', 'numbered_list_item': {'rich_text': rich_text('Add hip thrusts.')}}
+        page.table_rows.return_value = [('header', ['Weekly target', 'Value'], []),
+                                        ('workouts', ['Workouts done', '5'], [])]
+        notion.paginate.side_effect = [[heading, table, toggle], [bullet, coach_heading, action]]
         self.store.set('weekly_summary:2026-12-19', [['Workouts done', '4']])
         sync = WeeklySummarySync(notion, Mock(), page)
         self.assistant.dashboard_weekly = sync.published_summary
         result = self.call('weekly')
-        self.assertEqual(result.get('coach_notes'), ['Add a second leg day.'])
+        self.assertEqual(result['rows'], [['Workouts done', '5']])
+        self.assertEqual(result['coach_notes'], [
+            {'type': 'bulleted_list_item', 'text': 'Add a second leg day.'},
+            {'type': 'heading_3', 'text': 'Next week'},
+            {'type': 'numbered_list_item', 'text': 'Add hip thrusts.'},
+        ])
         self.assertTrue(result['published'])
-        page.table_rows.assert_not_called()
 
         # The current week can have a table before the coach note is written.
         notion.paginate.side_effect = [[heading, table, {'type': 'heading_2'}, toggle]]

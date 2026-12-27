@@ -77,9 +77,9 @@ class WeeklySummaryTests(unittest.TestCase):
         self.assertEqual([plain_text(cell) for cell in cells],['Workouts done','3'])
         self.assertEqual(store.get('weekly_daily_rows'),{'data':'2026-12-19'})
 
-        self.assertEqual(dict(sync.published_summary(store, date(2026, 12, 19))['rows'])['Workouts done'], '3')
+        self.assertEqual(dict(store.get('weekly_summary:2026-12-19'))['Workouts done'], '3')
 
-    def test_history_recovers_preexisting_published_week_once(self):
+    def test_history_reads_current_published_week_and_caches_it(self):
         store = Store(':memory:')
         self.addCleanup(store.db.close)
         notion, page = Mock(), Mock()
@@ -92,8 +92,8 @@ class WeeklySummaryTests(unittest.TestCase):
         page.table_rows.return_value = [('header', ['Weekly target', 'Value'], []),
                                         ('workouts', ['Workouts done', '5'], [])]
         sync = WeeklySummarySync(notion, Mock(), page)
-        for _ in range(2):
-            self.assertEqual(sync.published_summary(store, date(2026, 12, 19))['rows'], [['Workouts done', '5']])
+        self.assertEqual(sync.published_summary(store, date(2026, 12, 19))['rows'], [['Workouts done', '5']])
+        self.assertEqual(store.get('weekly_summary:2026-12-19'), [['Workouts done', '5']])
         page.table_rows.assert_called_once_with('older')
         notion.api.assert_not_called()
 

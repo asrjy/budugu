@@ -265,66 +265,24 @@ function historyControls(day, latest) {
     node("div", { class: "controls" }, prev, picker, next));
 }
 
-const coachHeadings = {
-  overview: "Week at a glance",
-  wins: "What went well",
-  gaps: "What fell short",
-  plan: "Next week",
-  details: "Training details",
-};
-
-function groupCoachNotes(notes) {
-  const sections = { overview: [], wins: [], gaps: [], plan: [], details: [] };
-  let section = null;
-  for (const note of notes) {
-    const heading = Object.keys(coachHeadings).find(key => coachHeadings[key] === note);
-    if (heading) {
-      section = heading;
-    } else if (section) {
-      sections[section].push(note);
-    } else if (/^Week: /i.test(note)) {
-      sections.overview.push(note.replace(/^Week: /i, ""));
-    } else if (/^Progress[^:]*: /i.test(note)) {
-      const lifts = note.replace(/^Progress[^:]*: /i, "").split(" · ");
-      sections.wins.push(...lifts.slice(0, 3));
-      sections.details.push(...lifts.slice(3));
-    } else if (/^Overload: UP — /i.test(note)) {
-      const [improved, ...other] = note.replace(/^Overload: UP — /i, "").split(/ (?=(?:FLAT|DOWN) — )/);
-      sections.wins.push(improved);
-      sections.details.push(...other);
-    } else if (note.includes("came back from zero")) {
-      sections.wins.push(note);
-    } else if (/^(?:Thin|Missed): /i.test(note)) {
-      sections.gaps.push(...note.replace(/^(?:Thin|Missed): /i, "").split(/; |(?<=\.) (?=[A-Z])/));
-    } else if (/^Fix next week: /i.test(note)) {
-      const steps = note.replace(/^Fix next week: /i, "").split(/;\s*(?=\(\d+\))/);
-      sections.plan.push(...steps.map(step => step.replace(/^\(\d+\)\s*/, "")));
-    } else {
-      sections.details.push(note);
-    }
-  }
-  return sections;
-}
-
 function coachCard(notes) {
   if (!notes?.length) return null;
-  const { overview, wins, gaps, plan, details } = groupCoachNotes(notes);
-  const list = (items, tag = "ul") => node(tag, { class: "coach-notes" },
-    ...items.map(text => node("li", {}, text)));
-  const section = (key, items, tag) => items.length ? node("section", { class: "coach-section coach-" + key },
-    node("h3", {}, coachHeadings[key]), list(items, tag)) : null;
-
-  const hasHighlights = overview.length || wins.length || gaps.length || plan.length;
-  if (!hasHighlights) {
-    return card("Coach · workouts", details.length === 1 ? node("p", { class: "coach-overview" }, details[0]) : list(details));
+  const blocks = [];
+  let list = null;
+  for (const { type, text } of notes) {
+    const listTag = type === "numbered_list_item" ? "ol" : type === "bulleted_list_item" ? "ul" : null;
+    if (listTag) {
+      if (list?.localName !== listTag) {
+        list = node(listTag);
+        blocks.push(list);
+      }
+      list.append(node("li", {}, text));
+    } else {
+      list = null;
+      blocks.push(node(type === "heading_3" ? "h3" : "p", {}, text));
+    }
   }
-  return card("Coach · workouts",
-    ...overview.map(text => node("p", { class: "coach-overview" }, text)),
-    wins.length || gaps.length ? node("div", { class: "coach-review" },
-      section("wins", wins), section("gaps", gaps)) : null,
-    section("plan", plan, "ol"),
-    details.length ? node("details", { class: "coach-details" },
-      node("summary", {}, coachHeadings.details), list(details)) : null);
+  return card("Coach · workouts", node("div", { class: "coach-note" }, ...blocks));
 }
 
 function renderWeekly(data) {
