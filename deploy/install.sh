@@ -20,6 +20,8 @@ tar -xzf "$bundle" -C "$staging"
 
 install -d -m 0755 "$app_dir" "$app_dir/budugu"
 install -m 0644 "$staging"/budugu/*.py "$app_dir/budugu/"
+install -d -m 0755 "$app_dir/budugu/mealify_assets"
+install -m 0644 "$staging"/budugu/mealify_assets/{Inter.ttf,OFL.txt} "$app_dir/budugu/mealify_assets/"
 install -m 0644 "$staging/requirements.txt" "$app_dir/requirements.txt"
 python3 -m venv "$app_dir/.venv"
 PIP_CONFIG_FILE=/dev/null "$app_dir/.venv/bin/pip" install --quiet --no-cache-dir \
