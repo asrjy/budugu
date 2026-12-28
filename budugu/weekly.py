@@ -44,7 +44,8 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True,workout_dat
     goal = protein_target(store)
     nutrition_days = deficit = surplus = protein_hits = protein_days = offset_days = step_hits = step_days = 0
     net = 0
-    rest = rest_known = 0
+    rest = rest_days = 0
+    workout_data = workout_dates is not None
     for i in range(7):
         day = (end-timedelta(days=6-i)).isoformat()
         daily = days.get(day,{})
@@ -83,16 +84,11 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True,workout_dat
             (day,))}
         workout_done = tracker.get('workout')=='Done' or (workout_dates is not None and day in workout_dates)
         no_workout = tracker.get('workout')=='Skipped' or (workout_dates is not None and day not in workout_dates)
-        mobility = tracker.get('mobility')
-        mobility_yes = mobility=='Done'
-        mobility_no = mobility=='Skipped'
-        if workout_done:
-            rest_known += 1
-        elif no_workout and (mobility_yes or (steps_known and step_count>=step_goal)):
-            rest_known += 1
-            rest += 1
-        elif no_workout and mobility_no and steps_known:
-            rest_known += 1
+        workout_data = workout_data or workout_done or no_workout
+        if no_workout and not workout_done:
+            rest_days += 1
+            if tracker.get('mobility')=='Done' or (steps_known and step_count>=step_goal):
+                rest += 1
     net_value = (f'{format(net.normalize(),"+,f") if net else "0"} kcal ({offset_days} recorded days)'
                  if offset_days else 'No data')
     protein_value = (f'{days_ratio(protein_hits,protein_days)} · {goal:g} g/day'
@@ -100,7 +96,7 @@ def weekly_rows(store,days,readings,workouts,end,include_garmin=True,workout_dat
     rows = [
         HEADERS,
         ['Workouts done',workouts],
-        [ACTIVE_REST,days_ratio(rest,rest_known) if rest_known else 'No data'],
+        [ACTIVE_REST,f'{rest} / {rest_days} rest days' if workout_data else 'No data'],
         ['Protein goal days',protein_value],
         ['Nutrition days logged',f'{nutrition_days} / 7 days'],
     ]

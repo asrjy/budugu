@@ -177,14 +177,16 @@ input, select { min-width: 0; font-size: .85rem; background: var(--page); border
 .plot-mark.negative { top: 50%; bottom: auto; border-radius: 0 0 3px 3px; background: var(--chart-down); }
 .plot-mark.missing { height: 3px; background: var(--line); border-radius: 1px; }
 .plot-mark.zero { height: 2px; background: var(--ink); }
+.plot-mark.provisional { opacity: .45; }
 .plot .positive, .plot .negative, .plot .regular { width: min(100%, 58px); margin-inline: auto; }
 .signed .plot-mark.missing, .signed .plot-mark.zero { bottom: 50%; }
 .chart-labels { grid-column: 2; display: flex; justify-content: space-between; gap: 4px; font-size: .74rem; }
 .chart-labels.weekly { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: clamp(2px, .45vw, 5px); text-align: center; }
 .chart-footer { display: flex; justify-content: space-between; gap: 8px 14px; flex-wrap: wrap; margin-top: 11px; }
-.balance-legend { display: flex; gap: 13px; color: var(--muted); font-size: .8rem; }
+.balance-legend { display: flex; flex-wrap: wrap; gap: 5px 13px; color: var(--muted); font-size: .8rem; }
 .key::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--chart-down); }
 .key.surplus::before { background: var(--chart-up); }
+.key.provisional::before { background: var(--ink); opacity: .45; }
 .key.missing::before { background: var(--line); }
 details { margin-top: 14px; }
 summary { cursor: pointer; font-weight: 500; font-size: .87rem; }

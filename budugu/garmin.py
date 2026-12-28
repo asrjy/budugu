@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from .clients import RemoteError
 from .integrations import CONNECTIONS
 from .managed_page import ManagedPage
-from .recovery import import_daily
+from .recovery import DAILY_SUMMARY_PATH as DAILY_PATH, import_daily
 from .notion_blocks import (
     block_batch, plain_text, daily_table_cells, cell_colors, daily_cells_by_header, daily_row, protein_target,
     highlight_daily_tables, heading_day, page_section_position,
@@ -19,7 +19,6 @@ from .notion_blocks import (
 
 
 log = logging.getLogger('budugu.garmin')
-DAILY_PATH = '/usersummary-service/v2/dailysummaries'
 STEP_GOAL = 'Garmin Step Goal'
 REFRESH_MESSAGES = {
     'disconnected': 'Garmin is not connected to this Budugu instance.',

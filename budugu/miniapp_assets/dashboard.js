@@ -149,7 +149,8 @@ function energyPanel(data) {
   const hasIntake = meals.length > 0 || nutrition.complete;
   const { balance, burn, active_burn: activeBurn, steps, step_goal: stepGoal } = metrics;
   const hasGoal = steps != null && stepGoal > 0;
-  const direction = balance == null || balance === 0 ? "neutral" : balance < 0 ? "deficit" : "surplus";
+  const direction = balance == null || balance === 0 || (day !== today && !nutrition.complete) ? "neutral"
+    : balance < 0 ? "deficit" : "surplus";
   const label = { neutral: "Energy balance", deficit: "Calorie deficit", surplus: "Calorie surplus" }[direction];
   const context = day === today ? "So far today" : !nutrition.complete ? "Partial meal log" : null;
   const detail = balance != null ? "Logged intake minus Garmin total burn."
@@ -175,14 +176,16 @@ function energyPanel(data) {
     node("dl", { class: "macro-grid" }, ...macros));
 }
 
+function wakeTiming(offset) {
+  return offset == null ? "Near wake-up" : offset === 0 ? "At wake-up"
+    : `${Math.abs(offset)}m ${offset < 0 ? "before" : "after"} wake`;
+}
+
 function wellnessCards(data) {
   const readings = Object.fromEntries(data.recovery.map(item => [item.metric, item.value]));
-  const offset = data.wake_offset_minutes;
-  const timing = offset == null ? "Near wake-up" : offset === 0 ? "At wake-up"
-    : `${Math.abs(offset)}m ${offset < 0 ? "before" : "after"} wake`;
   const tiles = [
     ["Sleep", readings.sleep_minutes, "", readings.sleep_score != null ? `Score ${numeric(readings.sleep_score)}` : "Garmin sleep", duration],
-    ["Body Battery", readings.body_battery_wake, "/ 100", timing],
+    ["Body Battery", readings.body_battery_latest, "/ 100", data.day === data.today ? "Latest from Garmin" : "Last reading of the day"],
     ["Overnight HRV", readings.hrv, "ms", "Nightly avg"],
   ];
   return node("section", { class: "wellness-grid", "aria-label": "Activity and recovery overview" },
@@ -235,6 +238,7 @@ form.addEventListener("submit", event => {
 
 const recoveryLabels = {
   deep_sleep_minutes: ["Deep sleep", "", duration], rem_sleep_minutes: ["REM sleep", "", duration],
+  body_battery_wake: ["Body Battery at wake-up", "points"],
   body_battery_min: ["Body Battery low", "points"],
 };
 
@@ -310,7 +314,8 @@ function renderDay(data) {
   const activityRows = activities.map(activity => row(activity.label, numeric(activity.value), null, "note-text"));
   const recoveryRows = recovery.filter(reading => recoveryLabels[reading.metric]).map(reading => {
     const [label, unit, formatter] = recoveryLabels[reading.metric];
-    return row(label, formatter ? formatter(reading.value) : withUnit(reading.value, unit));
+    const value = formatter ? formatter(reading.value) : withUnit(reading.value, unit);
+    return row(label, reading.metric === "body_battery_wake" ? `${value} · ${wakeTiming(data.wake_offset_minutes)}` : value);
   });
   const list = card("Meals", ...(mealRows.length ? mealRows : [empty("No meals logged for this date.")]));
   const left = node("div", { class: "stack" }, draftRows.length ? card("Meal drafts", ...draftRows) : null, list);
@@ -343,7 +348,7 @@ const metricGroups = [
 const metrics = Object.assign({}, ...metricGroups.map(([, group]) => group));
 const trendHighlights = ["balance", "steps", "sleep_minutes", "body_battery_wake"];
 const trendNotes = {
-  balance: "Logged intake minus Garmin total burn. Today is provisional. Past days require a complete meal log.",
+  balance: "Logged intake minus Garmin total burn. Partial logs and today’s balance are excluded from the average and net total.",
   body_battery_max: "Highest Body Battery recorded during the day. This may differ from the wake-up reading.",
   body_battery_wake: "Closest Garmin Body Battery reading within 30 minutes of the recorded end of sleep.",
   burn: "Garmin total burn includes active and resting calories. Today’s reading is still accumulating.",
@@ -360,6 +365,13 @@ function formatMetric(key, value, includeUnit = true) {
   return includeUnit && unit ? text + " " + unit : text;
 }
 
+function balanceContext(day, key) {
+  if (key !== "balance") return "";
+  if (day.balance_status === "partial") return " · partial log";
+  if (day.balance_status === "today") return " · so far";
+  return "";
+}
+
 function trendPlot(days, key, compact = false) {
   const signedAxis = key === "balance";
   const magnitudes = days.map(day => Math.abs(day[key] ?? 0));
@@ -370,12 +382,13 @@ function trendPlot(days, key, compact = false) {
   const bars = node("div", { class: classes, "aria-hidden": "true" });
   for (const day of days) {
     const value = day[key];
+    const context = balanceContext(day, key);
     const side = value == null ? "missing" : value === 0 ? "zero" : signedAxis && value < 0 ? "negative"
       : signedAxis ? "positive" : "regular";
     const size = value == null ? 0 : Math.abs(value) / top * (signedAxis ? 50 : 100);
     bars.append(node("div", { class: "plot-column", title: shortDate.format(dateOnly(day.day)) + " · " +
-      (value == null ? "No reading" : formatMetric(key, value)) },
-    node("span", { class: "plot-mark " + side, style: `--bar-size:${size}%` })));
+      (value == null ? "No reading" : formatMetric(key, value) + context) },
+    node("span", { class: "plot-mark " + side + (context ? " provisional" : ""), style: `--bar-size:${size}%` })));
   }
   if (compact) return bars;
   const labels = signedAxis ? [top, 0, -top] : [top, top / 2, 0];
@@ -391,9 +404,12 @@ function trendPlot(days, key, compact = false) {
 }
 
 function trendStats(days, key) {
-  const values = days.map(day => day[key]).filter(value => value != null);
+  const available = days.filter(day => day[key] != null);
+  const finalized = key === "balance" ? available.filter(day => !balanceContext(day, key)) : available;
+  const values = finalized.map(day => day[key]);
   const net = values.reduce((sum, value) => sum + value, 0);
-  return { count: values.length, net, average: values.length ? Math.round(net / values.length) : null };
+  return { count: values.length, available: available.length, net,
+    average: values.length ? Math.round(net / values.length) : null };
 }
 
 function renderTrends(data) {
@@ -425,8 +441,9 @@ function renderTrends(data) {
       "aria-pressed": String(state.metric === key) },
       node("span", { class: "trend-name" }, label),
       node("strong", { class: "trend-value" }, formatMetric(key, stats.average)),
-      node("span", { class: "trend-coverage" }, stats.count ? `Avg · ${stats.count}/${days.length} days` : "No readings"),
-      stats.count ? trendPlot(days, key, true) : null);
+      node("span", { class: "trend-coverage" }, stats.count ? `Avg · ${stats.count}/${days.length} days`
+        : stats.available ? "No finalized days" : "No readings"),
+      stats.available ? trendPlot(days, key, true) : null);
     tile.addEventListener("click", () => {
       state.metric = key;
       renderTrends(data);
@@ -440,27 +457,27 @@ function renderTrends(data) {
   const key = state.metric;
   const [label] = metrics[key];
   const stats = trendStats(days, key);
-  const summary = stats.count
-    ? `Daily average ${formatMetric(key, stats.average)} · ${stats.count} of ${days.length} days`
-    : "No readings in this period.";
+  const averageDays = key === "balance" ? "finalized days" : "days";
+  const summary = stats.count ? `Daily average ${formatMetric(key, stats.average)} · ${stats.count} of ${days.length} ${averageDays}`
+    : stats.available ? "No finalized days in this period." : "No readings in this period.";
   const table = node("table", {},
     node("thead", {}, node("tr", {}, node("th", { scope: "col" }, "Date"), node("th", { scope: "col" }, label))),
     node("tbody", {}, ...days.map(day => node("tr", {},
-      node("th", { scope: "row" }, shortDate.format(dateOnly(day.day)),
-        key === "balance" && day === days.at(-1) && day.balance != null ? " · so far" : null),
+      node("th", { scope: "row" }, shortDate.format(dateOnly(day.day)), balanceContext(day, key)),
       node("td", {}, day[key] == null ? "No reading" : formatMetric(key, day[key]))))));
   const detail = node("section", { class: "card trend-detail", id: "trend-detail", tabindex: "-1" },
     node("div", { class: "section-top" }, node("h2", {}, label), choose),
     node("p", { class: "chart-summary" }, summary),
     trendNotes[key] ? muted(trendNotes[key])
       : nutritionMetrics.has(key) ? muted("Only days with a complete meal log are included.") : null,
-    stats.count ? trendPlot(days, key) : null,
-    key === "balance" && stats.count ? node("div", { class: "chart-footer" },
+    stats.available ? trendPlot(days, key) : null,
+    key === "balance" && stats.available ? node("div", { class: "chart-footer" },
       node("p", { class: "balance-legend" }, node("span", { class: "key deficit" }, "Deficit"),
         node("span", { class: "key surplus" }, "Surplus"),
-        stats.count < days.length ? node("span", { class: "key missing" }, "No value") : null),
-      node("p", { class: "muted" }, `Net in recorded days ${formatMetric(key, Math.round(stats.net))}`)) : null,
-    stats.count ? node("details", {}, node("summary", {}, "Daily values"), table) : null);
+        stats.count < stats.available ? node("span", { class: "key provisional" }, "Provisional") : null,
+        stats.available < days.length ? node("span", { class: "key missing" }, "No value") : null),
+      stats.count ? node("p", { class: "muted" }, `Net on finalized days ${formatMetric(key, Math.round(stats.net))}`) : null) : null,
+    stats.available ? node("details", {}, node("summary", {}, "Daily values"), table) : null);
   content.replaceChildren(
     heading("Trends", `${shortDate.format(dateOnly(days[0].day))} – ${shortDate.format(dateOnly(days.at(-1).day))}`, range),
     node("div", { class: "trend-grid", "aria-label": "Trend highlights" }, ...highlights),

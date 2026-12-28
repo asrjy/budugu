@@ -214,7 +214,7 @@ class DashboardLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             self.write('meal_checkins', schedule={}, revision=agenda['checkins_revision'])
 
-    def test_today_balance_uses_total_burn_and_trends_require_complete_past_days(self):
+    def test_balance_uses_total_burn_and_marks_partial_past_days(self):
         start = NOW.date()
         incomplete, surplus, deficit, balanced = [(start-timedelta(days=i)).isoformat() for i in range(1,5)]
         for tracker, label in enumerate(('Garmin Total Burn (kcal)', 'Garmin Active Burn (kcal)', 'Garmin Steps'), 2):
@@ -236,12 +236,39 @@ class DashboardLedgerTests(unittest.TestCase):
                                    'step_goal':8000, 'balance':-800})
         days = {row['day']:row for row in self.call('trends')['days']}
         self.assertEqual(days[DAY]['balance'], -800)
-        self.assertNotIn('balance', days[incomplete])
+        self.assertEqual(days[DAY]['balance_status'], 'today')
+        self.assertEqual(days[incomplete]['balance'], -200)
+        self.assertEqual(days[incomplete]['balance_status'], 'partial')
+        self.assertNotIn('kcal', days[incomplete])
         self.assertEqual(days[incomplete]['burn'],2000)
         self.assertEqual(days[balanced]['balance'],0)
         self.assertEqual(days[surplus]['balance'],300)
+        self.assertEqual(days[surplus]['balance_status'], 'final')
         self.assertEqual(days[deficit]['balance'],-200)
         self.assertEqual(days[surplus]['body_battery_wake'],65)
+
+    def test_latest_body_battery_refreshes_today_and_keeps_wake_value(self):
+        connection = Mock()
+        connection.get.return_value = {'data':[{'calendarDate':DAY,'bodyBattery':{
+            'latestValue':28,'maxValue':96,'minValue':27}}]}
+        sync = RecoverySync(connection)
+        self.assistant.dashboard_body_battery = lambda now: sync.refresh_latest_battery(self.store,now)
+        save_reading(self.store,DAY,'body_battery_wake',85,'points','Garmin sample near sleep end')
+        self.call('day',day=(NOW.date()-timedelta(days=1)).isoformat())
+        connection.get.assert_not_called()
+        readings = {row['metric']:row['value'] for row in self.call('day')['recovery']}
+        self.assertEqual(readings['body_battery_latest'],28)
+        self.assertEqual(readings['body_battery_wake'],85)
+        self.call('day')
+        connection.get.assert_called_once()
+
+    def test_morning_stiffness_combines_status_and_reported_location(self):
+        self.store.db.execute("INSERT INTO trackers(id,label,kind,position) VALUES (2,'Morning Stiffness','yes/no',2)")
+        self.store.set_tracker(DAY,2,'Done')
+        self.store.add(DAY,'note','Morning stiffness location: lower back and hips')
+        self.assertEqual(self.call('day')['activities'],[{'label':'Morning Stiffness','value':'Yes · lower back and hips'}])
+        self.store.set_tracker(DAY,2,'Skipped')
+        self.assertEqual(self.call('day')['activities'],[{'label':'Morning Stiffness','value':'No'}])
 
     def test_live_balance_includes_partial_intake_but_does_not_assume_zero_when_missing(self):
         self.store.db.execute("""INSERT INTO trackers(id,label,kind,position)

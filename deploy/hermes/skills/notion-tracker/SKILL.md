@@ -39,7 +39,7 @@ The worker applies subtle Notion background highlights to the Offset, Steps and 
 
 ## Weekly summary
 
-Keep the automatic `Weekly summary · <Sunday> – <Saturday>` heading and its two-column Weekly target / Value table immediately above its completed week's Saturday and below the following Sunday's daily section. The worker creates it at 00:15 local time on Sunday and refreshes at 08:00 local time, using Hevy workouts, recorded nutrition and Garmin daily step goals. It counts only days with readings or logs in each target denominator. It also updates affected completed weeks after tracked changes. The Active rest days row awaits the owner's rule; do not infer the rule. When the owner supplies the logic, remember it and use the actual logs to fill that row. The worker preserves a completed Active rest days value.
+Keep the automatic `Weekly summary · <Sunday> – <Saturday>` heading and its two-column Weekly target / Value table immediately above its completed week's Saturday and below the following Sunday's daily section. The worker creates it at 00:15 local time on Sunday and refreshes at 08:00 local time, using Hevy workouts, recorded nutrition and Garmin daily step goals. It also updates affected completed weeks after tracked changes. Active rest uses rest days without a workout as the denominator. Report the value from the published table.
 
 ## Canonical managed projection
 

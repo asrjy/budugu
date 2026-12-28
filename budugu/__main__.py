@@ -141,6 +141,7 @@ def run():
         assistant.dashboard_weekly = weekly.published_summary
     assistant.garmin_refresh = lambda now: garmin.refresh_now(store,now,garmin_page)
     assistant.dashboard_garmin_refresh = lambda now: garmin.refresh_for_dashboard(store,now,recovery)
+    assistant.dashboard_body_battery = lambda now: recovery.refresh_latest_battery(store,now)
     if not bridge and garmin.enabled:
         try:
             commands = [command for command in tg.api('getMyCommands') if command['command']!='garmin']

@@ -6,6 +6,8 @@ from .clients import RemoteError
 from .integrations import CONNECTIONS
 
 BODY_BATTERY_PATH = '/wellness-service/wellness/bodyBattery/reports/daily'
+DAILY_SUMMARY_PATH = '/usersummary-service/v2/dailysummaries'
+BODY_BATTERY_REFRESH_SECONDS = 300
 # The daily report can contain only six samples. Keep the closest one and its timing.
 WAKE_WINDOW_MS = 30 * 60 * 1000
 
@@ -115,6 +117,9 @@ def import_daily(store,payload,allowed_dates):
         if day not in allowed_dates:
             continue
         body = row['bodyBattery']
+        latest = body.get('latestValue')
+        if numeric(latest) and latest <= 100:
+            save(store,day,'body_battery_latest',latest,'points','Garmin daily summary latest value')
         for key,metric in [('minValue','body_battery_min'),('maxValue','body_battery_max'),
                            ('chargedValue','body_battery_charged'),('drainedValue','body_battery_drained')]:
             save(store,day,metric,body.get(key),'points','Garmin daily summary')
@@ -129,6 +134,26 @@ class RecoverySync:
         self.connections=connections
         self.enabled=connections.credential(CONNECTIONS['garmin']) is not None
         self.retry_after = 0
+        self.battery_retry_after = 0
+
+    def refresh_latest_battery(self, store, now):
+        """Refresh the last synchronized score when opening Today's dashboard."""
+        stamp = now.timestamp()
+        if not self.enabled or stamp < self.battery_retry_after:
+            return
+        day = now.date().isoformat()
+        recent = store.db.execute("""SELECT 1 FROM recovery_readings
+            WHERE day=? AND metric='body_battery_latest' AND fetched >= datetime(?,'unixepoch')""",
+            (day, stamp-BODY_BATTERY_REFRESH_SECONDS)).fetchone()
+        if recent:
+            return
+        self.battery_retry_after = stamp + BODY_BATTERY_REFRESH_SECONDS
+        try:
+            result = self.connections.get('garmin',DAILY_SUMMARY_PATH,{'startDate':day,'endDate':day})
+            if result is not None:
+                import_daily(store,result,{day})
+        except (RemoteError,ValueError):
+            pass  # Keep the last synchronized score while Garmin is unavailable.
 
     @staticmethod
     def overnight_ready(store, day):
@@ -174,7 +199,7 @@ class RecoverySync:
             ('Garmin HRV', f'/hrv-service/hrv/daily/{start}/{slot}', {}, import_hrv),
         ]
         if include_daily:
-            sources.append(('Garmin Body Battery', '/usersummary-service/v2/dailysummaries',
+            sources.append(('Garmin Body Battery', DAILY_SUMMARY_PATH,
                             {'startDate': start, 'endDate': slot}, import_daily))
         for name, path, params, handler in sources:
             try:

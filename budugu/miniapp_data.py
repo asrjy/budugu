@@ -25,6 +25,7 @@ RECOVERY_METRICS = (
     'sleep_minutes', 'sleep_score', 'deep_sleep_minutes', 'rem_sleep_minutes',
     'hrv', 'body_battery_wake', 'body_battery_max', 'body_battery_min',
 )
+STIFFNESS_LOCATION = 'morning stiffness location:'
 
 
 def calorie_balance(totals, metrics):
@@ -47,6 +48,7 @@ def meal_view(row):
 def day_view(store, day, today):
     meals, activities = [], []
     metrics = {}
+    stiffness_location = None
     entries = store.db.execute("""
         SELECT entries.*, trackers.label AS tracker_label FROM entries
         LEFT JOIN trackers ON entries.tracker_id = trackers.id
@@ -58,11 +60,20 @@ def day_view(store, day, today):
             meals.append(meal_view({k: row[k] for k in row.keys() if k != 'tracker_label'}))
         elif row['kind'] in ('track', 'note'):
             label, value = row['tracker_label'], json.loads(row['body'])
+            if row['kind']=='note' and '\n' not in value and value.casefold().startswith(STIFFNESS_LOCATION):
+                stiffness_location = value[len(STIFFNESS_LOCATION):].strip()
+                continue
             if label in HEALTH_LABELS and type(value) in (int, float):
                 metrics[HEALTH_LABELS[label]] = value
             else:
                 activities.append({'label': label or 'Note',
                                    'value': format_note(value) if row['kind']=='note' else value})
+    for activity in activities:
+        if activity['label'].casefold()=='morning stiffness':
+            if activity['value']=='Done':
+                activity['value'] = f'Yes · {stiffness_location}' if stiffness_location else 'Yes'
+            elif activity['value']=='Skipped':
+                activity['value'] = 'No'
     drafts = store.db.execute("""
         SELECT id, body FROM pending WHERE kind='meal'
         AND created >= datetime('now','-7 days') AND json_extract(body,'$.day')=?
@@ -104,15 +115,14 @@ def trend_days(store, today, length):
         days[row['day']][row['metric']] = row['value']
     for day, values in days.items():
         complete = resolution(store, day)['complete']
-        if not complete:
-            # Today's balance is provisional, but an empty log does not imply zero intake.
-            if day != today.isoformat() or not any(r['kind'] == 'meal' for r in store.entries(day)):
-                continue
+        if not complete and not any(r['kind']=='meal' for r in store.entries(day)):
+            continue  # An empty log does not imply zero intake.
         totals = store.totals(day)
         if complete:
             values.update(totals)
         if (balance := calorie_balance(totals, values)) is not None:
             values['balance'] = balance
+            values['balance_status'] = 'today' if day==today.isoformat() else 'final' if complete else 'partial'
     return [{'day': day, **values} for day, values in days.items()]
 
 
@@ -258,6 +268,9 @@ def dispatch_dashboard(assistant, request, now):
         return {'updated':False,'message':'Garmin is not connected to this Budugu instance.'}
     if view == 'day':
         day = iso_day(body.get('day') or today)
+        refresh_battery = getattr(assistant,'dashboard_body_battery',None)
+        if day==today and refresh_battery is not None:
+            refresh_battery(now)
         return {**day_view(store, day, today), 'today': today}
     if view == 'weekly':
         return weekly_view(assistant, date.fromisoformat(iso_day(body.get('day') or today)), now)

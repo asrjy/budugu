@@ -1,7 +1,7 @@
 import json
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from budugu.app import Assistant, ZONE
@@ -78,7 +78,16 @@ class ReliabilityTests(unittest.TestCase):
         self.action({'type':'track','id':1,'value':'Skipped'})
         readings = {DAY:{'Garmin Steps':8000,'Garmin Step Goal':7000}}
         rows = dict(weekly_rows(self.store,{},readings,'0',NOW.date())[1:])
-        self.assertEqual(rows['Active rest days'],'1 / 1 recorded days')
+        self.assertEqual(rows['Active rest days'],'1 / 1 rest days')
         self.action({'type':'track','id':1,'value':'Done'})
         rows = dict(weekly_rows(self.store,{},readings,'1',NOW.date())[1:])
-        self.assertEqual(rows['Active rest days'],'0 / 1 recorded days')
+        self.assertEqual(rows['Active rest days'],'0 / 0 rest days')
+
+    def test_active_rest_denominator_counts_only_rest_days(self):
+        end = NOW.date()
+        workout_dates = {(end-timedelta(days=i)).isoformat() for i in range(5)}
+        active = (end-timedelta(days=5)).isoformat()
+        readings = {active:{'Garmin Steps':8000,'Garmin Step Goal':7000},
+                    DAY:{'Garmin Steps':8000,'Garmin Step Goal':7000}}
+        rows = dict(weekly_rows(self.store,{},readings,'5',end,workout_dates=workout_dates)[1:])
+        self.assertEqual(rows['Active rest days'],'1 / 2 rest days')
