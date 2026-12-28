@@ -4,6 +4,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from pathlib import Path
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -11,34 +12,45 @@ from urllib.request import Request, urlopen
 
 log = logging.getLogger('budugu.telegram_commands')
 GARMIN_COMMAND = ('garmin','Refresh Garmin and Notion (no AI)')
+MEALIFY_COMMAND = ('mealify','Make a share card for a logged meal')
 COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker summary'),
     ('spend','Actual AI spending and allowance'),('status','Budugu and integration health'),
     ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
     ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
-    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'),('study','Study plan and available time'))
+    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'),('study','Study plan and available time'),
+    MEALIFY_COMMAND)
+MEALIFY_REQUEST = re.compile(r'^\s*(?:/mealify(?:@\w+)?|mealify)(?=$|[\s:])',re.I)
+MEALIFY_NUMBER = re.compile(r'^\s*[0-9]{1,3}\s*$')
 
 
-def owner_message(message):
-    if message is None or message.chat.type!='private' or message.from_user is None:
+def owner_message(message, user=None):
+    if message is None or message.chat.type!='private':
         return False
-    sender = str(message.from_user.id)
+    user = user or message.from_user
+    if user is None:
+        return False
+    sender = str(user.id)
     allowed = {value.strip() for value in os.environ.get('TELEGRAM_ALLOWED_USERS','').split(',')}
     owner = os.environ.get('TELEGRAM_HOME_CHANNEL','').strip()
     return str(message.chat.id)==sender and sender in allowed and (not owner or sender==owner)
 
 
+def request_ledger(payload):
+    home = Path(os.environ.get('HERMES_HOME',Path.home()))
+    secret = (home/'bridge.key').read_text().strip()
+    url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
+    request = Request(url+'/ledger',data=json.dumps(payload).encode(),
+                      headers={'Content-Type':'application/json','Authorization':'Bearer '+secret})
+    with urlopen(request,timeout=55) as response:
+        return json.load(response)
+
+
 def request_command(command,operation_id=None,args=''):
     try:
-        home = Path(os.environ.get('HERMES_HOME',Path.home()))
-        secret = (home/'bridge.key').read_text().strip()
-        url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
         payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
         if command in ('money','study'):
             payload['args'] = args
-        request = Request(url+'/ledger',data=json.dumps(payload).encode(),
-                          headers={'Content-Type':'application/json','Authorization':'Bearer '+secret})
-        with urlopen(request,timeout=55) as response:
-            payload = json.load(response)
+        payload = request_ledger(payload)
         if isinstance(payload.get('error'),str):
             return payload['error']
         message = payload['data']['message']
@@ -90,8 +102,41 @@ async def deterministic_command(update,context):
             log.warning('Command delivery failed: %s',type(exc).__name__)
     raise ApplicationHandlerStop
 
+
+async def mealify_update(update,context):
+    from telegram.error import TelegramError
+    from telegram.ext import ApplicationHandlerStop
+
+    message = update.effective_message
+    callback = update.callback_query
+    if not owner_message(message,update.effective_user):
+        if callback or MEALIFY_REQUEST.match((getattr(message,'caption',None) or getattr(message,'text',None) or '')):
+            raise ApplicationHandlerStop
+        return
+    waiting = context.chat_data.get('mealify')
+    text = message.caption or message.text or ''
+    if not (callback or MEALIFY_REQUEST.match(text) or
+            (waiting=='photo' and message.photo) or (waiting=='choice' and MEALIFY_NUMBER.fullmatch(text))):
+        return
+    if callback:
+        try:
+            await callback.answer()
+        except TelegramError as exc:
+            log.warning('Mealify callback acknowledgement failed: %s',type(exc).__name__)
+    try:
+        result = await asyncio.to_thread(request_ledger,{'method':'mealify','update':update.to_dict()})
+        state = result['data']
+        context.chat_data['mealify'] = state['waiting']
+        if not state['handled']:
+            return
+    except (OSError,ValueError,KeyError,TypeError) as exc:
+        log.warning('Mealify request failed: %s',type(exc).__name__)
+        await message.reply_text('Mealify could not finish. Please try again in a moment.')
+    raise ApplicationHandlerStop
+
+
 def install_telegram_commands():
-    from telegram.ext import Application, CommandHandler
+    from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
     from hermes_cli import commands
 
     initialize = Application.initialize
@@ -103,7 +148,11 @@ def install_telegram_commands():
         if not any(handler.callback is refresh_garmin_command for handler in self.handlers.get(group,[])):
             self.add_handler(CommandHandler(GARMIN_COMMAND[0],refresh_garmin_command,block=True),group=group)
             for command,_ in COMMANDS[1:]:
-                self.add_handler(CommandHandler(command,deterministic_command,block=True),group=group)
+                if command!=MEALIFY_COMMAND[0]:
+                    self.add_handler(CommandHandler(command,deterministic_command,block=True),group=group)
+            self.add_handler(CallbackQueryHandler(mealify_update,pattern=r'^mealify:',block=True),group=group)
+            self.add_handler(MessageHandler(filters.PHOTO | filters.Regex(MEALIFY_REQUEST) |
+                                            filters.Regex(MEALIFY_NUMBER),mealify_update,block=True),group=group)
         return result
 
     def menu_with_budugu(*args,**kwargs):

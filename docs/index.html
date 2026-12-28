@@ -158,6 +158,10 @@ const flows = [
  ["Identify food","Model requests through the budgeted relay identify likely foods and estimate missing portions, using the caption where available.",["hermes","bridge","budget","router"],"POST /v1/chat/completions"],
  ["Find reference values","The agent uses the source-nutrition skill and lookup/search tools. Portion math converts values into meal-level nutrients.",["mcp","bridge","usda","router"],"lookup_food_nutrition\ncalculate_portions"],
  ["Log and acknowledge","Meal action writes the canonical entry. If the owner's mode requests confirmation, a pending meal draft is used. Estimate uncertainty is communicated.",["mcp","worker","state","notion","telegram"],"log_meal(...) → entry or draft"]]},
+ {name:"Mealify",example:"A photo with the caption “/mealify curry and roti”.",steps:[
+ ["Open Mealify","The Telegram handler forwards the paired owner's request through the private bridge.",["owner","telegram","hermes","bridge"],"/mealify → worker"],
+ ["Choose a logged meal","The worker lists matching tracker entries. Tap a number or reply with it to select the meal.",["worker","state","telegram","owner"],"Logged entries → numbered choices"],
+ ["Render and deliver","The worker crops the photo to a square, overlays the saved nutrition, and replies with the shareable image.",["worker","state","telegram","owner"],"1080 × 1080 JPEG → sendPhoto"]]},
  {name:"Voice reminder",example:"A voice note saying “Remind me tomorrow at 7 to take vitamins.”",steps:[
  ["Download voice note","Hermes receives the Telegram voice update and calls its configured speech-to-text provider.",["telegram","hermes"],"Audio attachment → STT"],
  ["Validate audio","The relay validates the multipart upload, supported format and duration using ffprobe. It reserves budget for transcription.",["bridge","budget"],"POST /v1/audio/transcriptions"],

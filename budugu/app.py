@@ -8,6 +8,7 @@ from .config import local_zone
 from .store import next_due
 from .meal_days import MEAL_SLOTS, meal_slot, resolution, set_skipped
 from .history import digest, restore_change, run_once
+from .mealify import Mealify
 from .notes import format_note
 
 
@@ -15,7 +16,7 @@ ZONE = local_zone()
 TRACK_TYPES = {'yes/no','number','text'}
 HELP = '''Send me a meal photo or a message. Try “I worked out”, “Add a meditation habit”, “Remind me next Friday at 6 pm to call Mum”, or “Remember that my usual shake has one scoop and 250 ml milk”.
 
-/today · /week · /sheet · /meals · /habits
+/today · /week · /sheet · /meals · /mealify · /habits
 /meal_logging auto · /meal_logging confirm
 /reminders · /cancel ID · /remind YYYY-MM-DD HH:MM message
 /memory · /recall KEY · /remember KEY = VALUE · /forget KEY · /undo
@@ -72,6 +73,7 @@ class Assistant:
         self.tracker_url = tracker_url or (f'https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit' if spreadsheet_id else '')
         self.tracker_backend = tracker_backend
         self.garmin_refresh = None
+        self.mealify = Mealify(store,telegram)
 
     def refresh_garmin(self,now):
         if self.garmin_refresh is None:
@@ -102,8 +104,12 @@ class Assistant:
                 self.tg.api('answerCallbackQuery', callback_query_id=callback['id'])
             except RemoteError:
                 pass
-            self.callback(callback.get('data',''), now)
-        elif text.startswith('/'):
+            if not self.mealify.handle(update,now):
+                self.callback(callback.get('data',''),now)
+            return
+        if self.mealify.handle(update,now):
+            return
+        if text.startswith('/'):
             self.command(text, now)
         else:
             photos = message.get('photo',[])

@@ -36,7 +36,8 @@ INPUTS = (HERMES_UNIT, WORKER_UNIT, WORKER_OVERRIDE, BRIDGE, CLIENTS, APP, MCP, 
           Path('deploy/hermes/telegram_commands.py'),
           Path('deploy/hermes/scripts/daily_token_report.py'), Path('.env.example'),
           *(Path('budugu')/name for name in ('history.py','personal.py','learning.py','projection.py','recovery.py',
-              'commands.py','health.py','backup.py','nutrition_cache.py','budget_forecast.py','trends.py','model_routing.py')))
+              'commands.py','health.py','backup.py','nutrition_cache.py','budget_forecast.py','trends.py','model_routing.py',
+              'mealify.py','mealify_card.py')))
 
 
 def syntax(path):
@@ -158,6 +159,7 @@ flowchart LR
 | Telegram dashboard | Verifies Telegram launch data against the paired owner and queues a limited set of reads and edits on the tracker worker. Serves only the Mini App through a separate HTTPS proxy route. | [Dashboard server](budugu/miniapp.py), [tracker operations](budugu/miniapp_data.py), [setup](README.md#telegram-dashboard) |
 | Voice transcription | Converts Telegram voice notes to text via `{transcription_model}` on OpenRouter, using the shared AI budget. | [Audio uploads](budugu/audio.py), [transcription and budget]({CLIENTS}) |
 | Nutrition tools | Retrieves USDA reference values and calculates meal totals from source data. | [Nutrition]({NUTRITION}), [Hermes skill](deploy/hermes/skills/source-nutrition/SKILL.md) |
+| Mealify | Lets the paired Telegram owner select a logged meal and renders a square share card from its nutrition and the supplied photo. | [Telegram flow](budugu/mealify.py), [card renderer](budugu/mealify_card.py) |
 | Budugu worker | Applies tracker actions, sends reminders and check-ins, and retries tracker sync. Its state lives under `BUDUGU_STATE_DIR`. A local-only instance needs no tracker credential. | [Worker loop](budugu/__main__.py), [worker override]({WORKER_OVERRIDE}) |
 | Garmin sync | Refreshes the current day's device measurements after ledger or Notion block writes, imports the prior day at 00:15 local time, and refreshes recent completed days at 08:00 local time. The deterministic Telegram `/garmin` command refreshes today's readings and the daily Notion page without paid inference. Updates daily measurements, calorie offset, fiber, mobility, and step/protein goal highlights in the one-page daily summary table. | [Import](budugu/garmin.py), [API connections](budugu/integrations.py), [Command](deploy/hermes/telegram_commands.py) |
 | Durable actions and history | Idempotent receipts, previous/current record history, provenance, explicit meal slots and undo. | [History](budugu/history.py), [meal resolution](budugu/meal_days.py), [ledger](budugu/ledger.py) |

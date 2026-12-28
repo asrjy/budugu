@@ -181,6 +181,9 @@ def run_action(assistant, operation, now):
 
 def dispatch(assistant, request, now, workbook=None, notion=None):
     method = request['method']
+    if method=='mealify':
+        handled = assistant.mealify.handle(request['update'],now)
+        return {'handled':handled,'waiting':assistant.mealify.waiting}
     if method=='dashboard':
         from .miniapp_data import dispatch_dashboard
         return dispatch_dashboard(assistant,request,now)

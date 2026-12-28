@@ -145,6 +145,12 @@ Choose `/garmin` from the Telegram command menu to pull today's latest Garmin re
 
 In Hermes mode the Telegram menu routes `/garmin`, `/today`, `/week`, `/spend`, `/status`, `/undo`, `/reminders`, `/sync`, `/goals` and `/commitments` directly to the worker. These commands need zero model inference. The standalone worker supports the corresponding commands.
 
+### Mealify a logged meal
+
+Send a Telegram photo with `/mealify` in its caption, select `/mealify` before sending a photo, or reply to an existing photo with `/mealify`. Tap a number or reply with it to pick a logged meal. Add a name or slot to narrow the list, such as `/mealify curry and roti` or `/mealify lunch`. Use `/mealify YYYY-MM-DD` for a specific date.
+
+Budugu replies with a square, 1080 × 1080 photo with the saved calories, protein, carbs, fat, and fiber when available. Forward it or save it from Telegram to share elsewhere. The command uses the existing tracker entry and runs locally without model inference. Use `/mealify cancel` to discard a pending selection.
+
 Meals can identify breakfast, lunch, dinner or snack; an explicit skipped meal resolves its slot. All three main slots must be logged or explicitly skipped for a day to count as complete. Weekly calorie deficit/surplus counts use completed nutrition days with available burn data. Partial intake remains visible. Managed projection sync preserves detected manual edits for review instead of silently replacing them. Use a typed ledger correction to import a verified manual change, or authorize restoring the ledger projection. History records retain exact previous and current values, and technical retries with the same operation identity return the original receipt.
 
 The personal-assistant skill adds persistent commitments, searchable knowledge, measurable and qualitative goals, and conditional automation drafts. A new scheduled rule is reviewed and approved before activation. Routine conditions and meal prompts run deterministically. Ask Budugu to change or pause a rule, review progress, or retrieve a saved reference.

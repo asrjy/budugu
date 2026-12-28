@@ -13,6 +13,7 @@ dependencies = [
     "python-dotenv>=1.1,<2",
     "google-auth>=2.40,<3",
     "PyYAML>=6,<7",
+    "Pillow>=11.3,<13",
     "tzdata>=2025.1",
 ]
 
@@ -23,7 +24,7 @@ budugu = "budugu.cli:main"
 include = ["budugu*"]
 
 [tool.setuptools.package-data]
-budugu = ["miniapp_assets/*.html", "miniapp_assets/*.css", "miniapp_assets/*.js", "miniapp_assets/*.woff2", "miniapp_assets/*.txt"]
+budugu = ["miniapp_assets/*.html", "miniapp_assets/*.css", "miniapp_assets/*.js", "miniapp_assets/*.woff2", "miniapp_assets/*.txt", "mealify_assets/*.ttf", "mealify_assets/*.txt"]
 
 [tool.setuptools.data-files]
 "share/budugu/hermes" = ["deploy/hermes/gateway.py", "deploy/hermes/ledger_mcp.py", "deploy/hermes/telegram_commands.py", "deploy/hermes/operation_identity.py", "deploy/hermes/SOUL.md"]

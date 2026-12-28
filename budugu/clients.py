@@ -55,8 +55,11 @@ class Telegram:
         self.session = requests.Session()
 
     def api(self, method, **fields):
+        return self.request(method,json=fields)
+
+    def request(self, method, **kwargs):
         try:
-            response = self.session.post(f'{self.base}/{method}', json=fields, timeout=20)
+            response = self.session.post(f'{self.base}/{method}', timeout=20, **kwargs)
             data = response.json()
         except (requests.RequestException, ValueError) as exc:
             raise RemoteError(f'Telegram {method} unavailable') from exc
@@ -64,17 +67,32 @@ class Telegram:
             raise RemoteError(f'Telegram {method} returned {response.status_code}')
         return data['result']
 
-    def photo(self, file_id):
-        path = self.api('getFile', file_id=file_id)['file_path']
+    def download_photo(self, file_id, limit):
+        file = self.api('getFile',file_id=file_id)
+        path = file['file_path']
+        if file.get('file_size',0)>limit:
+            raise ValueError('The photo is too large. Send a smaller version.')
         try:
-            response = self.session.get(f'{self.files}/{path}', timeout=12)
-            response.raise_for_status()
+            with self.session.get(f'{self.files}/{path}',timeout=12,stream=True) as response:
+                response.raise_for_status()
+                content = bytearray()
+                for chunk in response.iter_content(65536):
+                    content.extend(chunk)
+                    if len(content)>limit:
+                        raise ValueError('The photo is too large. Send a smaller version.')
         except requests.RequestException as exc:
             raise RemoteError('Telegram photo download failed') from exc
-        if len(response.content) > 2_000_000:
-            raise ValueError('The photo is too large. Send a smaller version.')
+        return path,bytes(content)
+
+    def photo(self, file_id):
+        path,content = self.download_photo(file_id,2_000_000)
         mime = 'image/png' if path.lower().endswith('.png') else 'image/jpeg'
-        return f'data:{mime};base64,' + base64.b64encode(response.content).decode('ascii')
+        return f'data:{mime};base64,' + base64.b64encode(content).decode('ascii')
+
+    def send_photo(self, chat_id, content, reply_to):
+        return self.request('sendPhoto',data={'chat_id':chat_id,'reply_parameters':json.dumps({
+            'message_id':reply_to,'allow_sending_without_reply':True})},
+            files={'photo':('mealify.jpg',content,'image/jpeg')})
 
 
 class OpenRouter:
