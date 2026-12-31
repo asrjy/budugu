@@ -111,12 +111,41 @@ class DashboardLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             self.write('edit_meal', **action)
 
-    def test_approve_draft_and_mark_skipped(self):
+    def test_delete_meal_rejects_stale_revisions_and_can_be_restored_in_chat(self):
+        self.store.set('notion_tracker', {'layout': 'page'})
+        day = (NOW.date() - timedelta(days=1)).isoformat()
+        self.store.add(day, 'meal', {'slot': 'lunch', 'name': 'Rice', 'kcal': 200, 'protein': 5,
+                                     'carbs': 44, 'fat': 1})
+        meal = self.call('history')['meals'][0]
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.write('delete_meal', id=meal['id'], revision='stale')
+        self.store.set('page_dirty_days', [])
+        identity = str(uuid4())
+        action = dict(id=meal['id'], revision=meal['revision'])
+        receipt = self.write('delete_meal', identity, **action)
+        self.assertEqual(self.write('delete_meal', identity, **action), receipt)
+        self.assertEqual(self.call('history')['meals'], [])
+        self.assertEqual(self.store.totals(day)['kcal'], 0)
+        self.assertEqual(self.call('history')['nutrition']['slots']['lunch'], 'missing')
+        self.assertEqual(self.store.get('page_dirty_days'), [day])
+        dispatch(self.assistant, {'method': 'apply_action',
+                 'action': {'type': 'restore_entry', 'entry_id': meal['id']}}, NOW)
+        self.assertEqual(self.call('history')['meals'], [meal])
+
+    def test_meal_drafts_can_only_be_logged_through_chat(self):
         payload = {'name': 'Eggs', 'slot': 'breakfast', 'day': DAY, 'kcal': 200,
                    'protein': 15, 'carbs': 2, 'fat': 10}
         self.store.pending('meal', payload)
         draft = self.call('day')['drafts'][0]
-        self.write('approve_draft', id=draft['id'], revision=draft['revision'])
+        with self.assertRaisesRegex(ValueError, 'Unknown dashboard action'):
+            self.write('approve_draft', id=draft['id'], revision=draft['revision'])
+        self.assertEqual(self.call('day')['meals'], [])
+        dispatch(self.assistant, {'method': 'apply_action',
+                 'action': {'type': 'apply', 'draft_id': draft['id']}}, NOW)
+        self.assertFalse(self.call('day')['drafts'])
+        self.store.pending('meal', payload)
+        draft = self.call('day')['drafts'][0]
+        self.write('discard_draft', id=draft['id'], revision=draft['revision'])
         self.assertFalse(self.call('day')['drafts'])
         self.write('meal_skip', day=DAY, slot='lunch', skipped=True)
         self.assertEqual(self.call('day')['nutrition']['slots'],
@@ -124,6 +153,17 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertNotIn('kcal', self.call('trends')['days'][-1])
         self.write('meal_skip', day=DAY, slot='dinner', skipped=True)
         self.assertEqual(self.call('trends')['days'][-1]['kcal'], 200)
+
+    def test_daily_history_starts_at_yesterday_and_excludes_today_and_future_dates(self):
+        yesterday = (NOW.date() - timedelta(days=1)).isoformat()
+        future = (NOW.date() + timedelta(days=1)).isoformat()
+        for selection in ('', DAY, future):
+            with self.subTest(selection=selection):
+                history = self.call('history', day=selection)
+                self.assertEqual((history['day'], history['latest'], history['today']), (yesterday, yesterday, DAY))
+        older = '2026-12-01'
+        self.assertEqual(self.call('history', day=older)['day'], older)
+        self.assertEqual(self.call('day')['day'], DAY)
 
     def test_weekly_history_uses_latest_closed_week_or_selected_past_week(self):
         published = Mock(return_value={'rows': [['Workouts done', '4']]})
@@ -247,21 +287,6 @@ class DashboardLedgerTests(unittest.TestCase):
         self.assertEqual(days[deficit]['balance'],-200)
         self.assertEqual(days[surplus]['body_battery_wake'],65)
 
-    def test_latest_body_battery_refreshes_today_and_keeps_wake_value(self):
-        connection = Mock()
-        connection.get.return_value = {'data':[{'calendarDate':DAY,'bodyBattery':{
-            'latestValue':28,'maxValue':96,'minValue':27}}]}
-        sync = RecoverySync(connection)
-        self.assistant.dashboard_body_battery = lambda now: sync.refresh_latest_battery(self.store,now)
-        save_reading(self.store,DAY,'body_battery_wake',85,'points','Garmin sample near sleep end')
-        self.call('day',day=(NOW.date()-timedelta(days=1)).isoformat())
-        connection.get.assert_not_called()
-        readings = {row['metric']:row['value'] for row in self.call('day')['recovery']}
-        self.assertEqual(readings['body_battery_latest'],28)
-        self.assertEqual(readings['body_battery_wake'],85)
-        self.call('day')
-        connection.get.assert_called_once()
-
     def test_morning_stiffness_combines_status_and_reported_location(self):
         self.store.db.execute("INSERT INTO trackers(id,label,kind,position) VALUES (2,'Morning Stiffness','yes/no',2)")
         self.store.set_tracker(DAY,2,'Done')
@@ -348,22 +373,33 @@ class DashboardLedgerTests(unittest.TestCase):
 
     def test_refresh_fetches_garmin_today_and_replaces_saved_steps(self):
         connection = Mock()
-        connection.get.return_value = {'data':[{'calendarDate':DAY, 'bodyBattery': {'maxValue': 89},
+        connection.get.return_value = {'data':[{'calendarDate':DAY, 'bodyBattery': {'latestValue': 28, 'maxValue': 89},
             'movement':{'steps':{'value':3210,'goal':7600}},'calories':{'burnedTotal':1700}}]}
         sync = GarminSync(connection, self.store, NOW)
         sync.retry_after = float('inf')
         recovery = RecoverySync(connection)
         self.assistant.dashboard_garmin_refresh = lambda now: sync.refresh_for_dashboard(self.store,now,recovery)
-        connection.get.side_effect = [connection.get.return_value, [{'calendarDate': DAY, 'sleepTimeSeconds': 24000}],
-                                      {'hrvSummaries': [{'calendarDate': DAY, 'lastNightAvg': 47}]}]
-        self.assertTrue(self.call('refresh')['updated'])
+        readings = [connection.get.return_value, [{'calendarDate': DAY, 'sleepTimeSeconds': 24000}],
+                    {'hrvSummaries': [{'calendarDate': DAY, 'lastNightAvg': 47}]}]
+        connection.get.side_effect = readings * 2
+        save_reading(self.store, DAY, 'body_battery_wake', 85, 'points', 'Garmin sample near sleep end')
+        self.call('day')
+        self.call('history')
+        connection.get.assert_not_called()
+        self.assertEqual(self.call('refresh'), {'updated': True, 'message': 'Garmin stats updated.'})
         self.assertEqual(connection.get.call_args_list[0].args, ('garmin','/usersummary-service/v2/dailysummaries',
                                                                 {'startDate':DAY,'endDate':DAY}))
         result = self.call('day')
-        self.assertEqual({r['metric']: r['value'] for r in result['recovery']}, {'sleep_minutes': 400, 'hrv': 47, 'body_battery_max': 89})
+        self.assertEqual({r['metric']: r['value'] for r in result['recovery']},
+                         {'sleep_minutes': 400, 'hrv': 47, 'body_battery_latest': 28,
+                          'body_battery_wake': 85, 'body_battery_max': 89})
         self.assertEqual(result['metrics']['steps'], 3210)
         self.assertEqual(result['metrics']['burn'], 1700)
         self.assertEqual(self.store.get('garmin_page_days'), [DAY])
+        self.assertEqual(self.call('refresh'), {'updated': False, 'message': ''})
+        connection.get.side_effect = RemoteError('offline')
+        self.assertEqual(self.call('refresh'), {'updated': False, 'message': 'Garmin could not be reached.'})
+        self.assertEqual(self.call('day'), result)
 
     def test_legacy_notes_render_with_blank_lines_and_keep_timestamp_ranges(self):
         raw = '620am: Woke at 6:20. 750am–859am: Gym. 10:30 am: Heading home. 15:20: Back.'

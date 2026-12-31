@@ -7,7 +7,6 @@ from .integrations import CONNECTIONS
 
 BODY_BATTERY_PATH = '/wellness-service/wellness/bodyBattery/reports/daily'
 DAILY_SUMMARY_PATH = '/usersummary-service/v2/dailysummaries'
-BODY_BATTERY_REFRESH_SECONDS = 300
 # The daily report can contain only six samples. Keep the closest one and its timing.
 WAKE_WINDOW_MS = 30 * 60 * 1000
 
@@ -134,26 +133,6 @@ class RecoverySync:
         self.connections=connections
         self.enabled=connections.credential(CONNECTIONS['garmin']) is not None
         self.retry_after = 0
-        self.battery_retry_after = 0
-
-    def refresh_latest_battery(self, store, now):
-        """Refresh the last synchronized score when opening Today's dashboard."""
-        stamp = now.timestamp()
-        if not self.enabled or stamp < self.battery_retry_after:
-            return
-        day = now.date().isoformat()
-        recent = store.db.execute("""SELECT 1 FROM recovery_readings
-            WHERE day=? AND metric='body_battery_latest' AND fetched >= datetime(?,'unixepoch')""",
-            (day, stamp-BODY_BATTERY_REFRESH_SECONDS)).fetchone()
-        if recent:
-            return
-        self.battery_retry_after = stamp + BODY_BATTERY_REFRESH_SECONDS
-        try:
-            result = self.connections.get('garmin',DAILY_SUMMARY_PATH,{'startDate':day,'endDate':day})
-            if result is not None:
-                import_daily(store,result,{day})
-        except (RemoteError,ValueError):
-            pass  # Keep the last synchronized score while Garmin is unavailable.
 
     @staticmethod
     def overnight_ready(store, day):

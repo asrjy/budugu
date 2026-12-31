@@ -159,13 +159,13 @@ Verified food and recipe versions can be scaled without new paid research. USDA 
 
 ### Telegram dashboard
 
-The optional Mini App opens from the **Dashboard** button in the owner's Budugu chat. Use it to browse meal history, confirm drafts, correct a portion or date, and mark meal slots as skipped. It also shows 7- and 30-day trends, upcoming reminders, commitments, goals, and meal check-in times. Dashboard actions use the same ledger and sync queue as chat and run without model calls.
+The optional Mini App opens from the **Dashboard** button in the owner's Budugu chat. Use it to browse meal history, correct a portion or date, delete a logged meal, discard a draft, and mark meal slots as skipped. Log meals and confirm drafts in chat. The dashboard also shows 7- and 30-day trends, upcoming reminders, commitments, goals, and meal check-in times. Dashboard actions use the same ledger and sync queue as chat and run without model calls.
 
 The top of Today shows logged intake and macros alongside Garmin total burn, energy balance, and progress toward the step goal when Garmin provides one. Trends shows intake minus burn on days with meal and burn readings. It labels partial meal logs and today’s balance and uses finalized days for the average and net total. Today shows the latest Body Battery score Garmin has synchronized. Recovery details shows the wake-up score when a sample exists within 30 minutes of sleep end, including how many minutes before or after waking Garmin recorded it. Trends includes the wake-up score and the daily high. Dates without a reading appear as gaps.
 
-**Refresh** checks Garmin Connect for today’s activity, sleep, overnight HRV, and Body Battery before reloading the dashboard. Opening Today also checks for the latest Body Battery when the saved reading is older than five minutes. Starting at 05:00 local time, Budugu retries missing overnight readings every 30 minutes. It also imports recent history from 08:00.
+Opening the dashboard shows the saved readings, then checks Garmin Connect for today’s activity, sleep, overnight HRV, and Body Battery in the background. **Refresh** checks again and shows a confirmation when the readings change. Starting at 05:00 local time, Budugu retries missing overnight readings every 30 minutes. It also imports recent history from 08:00.
 
-In **History**, choose **Weekly** to see the most recent completed Sunday–Saturday summary or select a date in an earlier week. If the published summary is unavailable, the dashboard calculates a labeled summary from local tracker entries. **Agenda** shows pending cards from today’s Spaced Sets plan, review and unseen counts, and links to the plan and full due queue.
+**History** opens on yesterday, using the instance’s time zone. Choose **Weekly** to see the most recent completed Sunday–Saturday summary or select a date in an earlier week. If the published summary is unavailable, the dashboard calculates a labeled summary from local tracker entries. **Agenda** shows pending cards from today’s Spaced Sets plan, review and unseen counts, and links to the plan and full due queue.
 
 The dashboard uses the Spaced Sets theme and follows Telegram’s color scheme by default. Use **◐** to choose a light or dark theme on this device. Timestamped note entries start on separate lines in the dashboard, tracker views, and chat reports.
 

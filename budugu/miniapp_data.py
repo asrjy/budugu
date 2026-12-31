@@ -6,7 +6,7 @@ from uuid import UUID
 from . import study
 from .clients import RemoteError
 from .history import digest, run_once
-from .ledger import move_entry, run_action
+from .ledger import delete_entry, move_entry, run_action
 from .meal_days import SLOTS, meal_slot, resolution, set_skipped
 from .notes import format_note
 from .personal import find, goal_progress
@@ -205,9 +205,12 @@ def scale_meal(meal, factor):
 def write(assistant, body, now):
     store = assistant.store
     action = body.get('action')
-    if action == 'edit_meal':
+    if action in ('edit_meal', 'delete_meal'):
         row = store.db.execute("SELECT * FROM entries WHERE id=? AND kind='meal'", (body['id'],)).fetchone()
         require_row(row, body.get('revision'))
+        if action == 'delete_meal':
+            delete_entry(store, row['id'])
+            return {'message': 'Meal deleted.'}
         factor = body['factor']
         target = iso_day(body['day'])
         if type(factor) not in (int, float) or not .01 <= factor <= 10:
@@ -219,18 +222,13 @@ def write(assistant, body, now):
             store.db.execute('UPDATE entries SET body=? WHERE id=?', (json.dumps(meal), row['id']))
             store.touch(target)
         return {'message': 'Meal updated.'}
-    if action in ('approve_draft', 'discard_draft'):
+    if action == 'discard_draft':
         row = store.db.execute("""
             SELECT id,body FROM pending WHERE id=? AND kind='meal' AND created >= datetime('now','-7 days')
         """, (body['id'],)).fetchone()
         require_row(row, body.get('revision'))
-        if action == 'approve_draft':
-            meal = json.loads(row['body'])
-            if meal.get('entry_id') and 'base_revision' not in meal:
-                raise ValueError('This older edit draft must be reviewed in chat. You can also discard it here.')
-        operation = 'apply' if action == 'approve_draft' else 'drop'
-        run_action(assistant, {'type': operation, 'draft_id': row['id']}, now)
-        return {'message': 'Meal confirmed.' if operation == 'apply' else 'Draft discarded.'}
+        run_action(assistant, {'type': 'drop', 'draft_id': row['id']}, now)
+        return {'message': 'Draft discarded.'}
     if action == 'meal_skip':
         day = iso_day(body['day'])
         slot = body['slot']
@@ -268,10 +266,11 @@ def dispatch_dashboard(assistant, request, now):
         return {'updated':False,'message':'Garmin is not connected to this Budugu instance.'}
     if view == 'day':
         day = iso_day(body.get('day') or today)
-        refresh_battery = getattr(assistant,'dashboard_body_battery',None)
-        if day==today and refresh_battery is not None:
-            refresh_battery(now)
         return {**day_view(store, day, today), 'today': today}
+    if view == 'history':
+        latest = (now.date() - timedelta(days=1)).isoformat()
+        day = min(iso_day(body.get('day') or latest), latest)
+        return {**day_view(store, day, today), 'today': today, 'latest': latest}
     if view == 'weekly':
         return weekly_view(assistant, date.fromisoformat(iso_day(body.get('day') or today)), now)
     if view == 'trends':

@@ -62,6 +62,8 @@ nav button[aria-current], nav button:hover, .text-button:hover { color: var(--ac
 #theme-toggle { color: var(--muted); font-size: 1rem; width: 44px; }
 #refresh { color: var(--accent-hover); }
 .secondary:hover, #theme-toggle:hover { color: var(--accent-hover); border-color: var(--accent); }
+.danger, .danger:hover { color: var(--error); }
+.secondary.danger:hover { border-color: var(--error); }
 .primary { border: 1px solid transparent; background: var(--accent-hover); color: var(--page); }
 .primary:hover { background: var(--accent); }
 main { padding: 2.5rem 0 4rem; }
@@ -203,7 +205,7 @@ th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px; }
 .coach-note h3:first-child { margin-top: 0; }
 .coach-note ol, .coach-note ul { margin: 0; padding-inline-start: 1.4rem; }
 .coach-note li + li, .coach-note p + p { margin-top: .45rem; }
-#notice, #editor-error { color: var(--error); background: var(--soft); border-radius: var(--radius); padding: 9px 13px; }
+#notice, #editor-error, .form-error { color: var(--error); background: var(--soft); border-radius: var(--radius); padding: 9px 13px; }
 #notice { margin-top: 14px; }
 #notice.success { color: var(--ink); }
 dialog { width: min(100% - 30px, 440px); max-height: calc(100% - 25px); background: var(--card); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; }

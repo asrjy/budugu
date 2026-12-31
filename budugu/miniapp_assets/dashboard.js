@@ -5,14 +5,18 @@ const localPreview = location.hostname === "127.0.0.1" && location.hash.startsWi
 const launch = telegram?.initData || (localPreview ? new URLSearchParams(location.hash.slice(1)).get("demo") : "");
 const content = document.querySelector("#content");
 const notice = document.querySelector("#notice");
+const refreshButton = document.querySelector("#refresh");
 const editor = document.querySelector("#editor");
 const form = document.querySelector("#meal-form");
 const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
+const deleteDialog = document.querySelector("#delete-dialog");
+const deleteForm = document.querySelector("#delete-meal-form");
 const theme = matchMedia("(prefers-color-scheme: dark)");
 const state = { view: "today", date: "", weekly: false, week: "", period: 7, metric: "balance" };
 let loading;
 let editing;
+let deleting;
 let writing = false;
 
 const themeButton = document.querySelector("#theme-toggle");
@@ -105,7 +109,7 @@ async function save(body, control, errorBox) {
   if (errorBox) errorBox.hidden = true;
   try {
     const result = await api({ view: "write", operation_id: crypto.randomUUID(), ...body });
-    if (editor.open) editor.close();
+    errorBox?.closest("dialog")?.close();
     showNotice(result.message, true);
     await load();
     return true;
@@ -236,6 +240,21 @@ form.addEventListener("submit", event => {
     form.querySelector("[type=submit]"), document.querySelector("#editor-error"));
 });
 
+function confirmMealDeletion(meal) {
+  deleting = meal;
+  document.querySelector("#delete-meal-name").textContent = meal.name;
+  document.querySelector("#delete-meal-error").hidden = true;
+  deleteDialog.showModal();
+}
+
+document.querySelector("#cancel-delete").addEventListener("click", () => deleteDialog.close());
+deleteForm.addEventListener("submit", event => {
+  event.preventDefault();
+  if (!deleting) return;
+  save({ action: "delete_meal", id: deleting.id, revision: deleting.revision },
+    deleteForm.querySelector("[type=submit]"), document.querySelector("#delete-meal-error"));
+});
+
 const recoveryLabels = {
   deep_sleep_minutes: ["Deep sleep", "", duration], rem_sleep_minutes: ["REM sleep", "", duration],
   body_battery_wake: ["Body Battery at wake-up", "points"],
@@ -257,9 +276,11 @@ function historyControls(day, latest) {
   }
   const step = state.weekly ? 7 : 1;
   const period = state.weekly ? "week" : "day";
-  const picker = node("input", { type: "date", "aria-label": "History date", value: day });
-  if (latest) picker.max = latest;
-  picker.addEventListener("change", () => { if (picker.value && picker.validity.valid) navigateDate(picker.value); });
+  const picker = node("input", { type: "date", "aria-label": "History date", value: day, max: latest });
+  picker.addEventListener("change", () => {
+    if (picker.value && picker.validity.valid) navigateDate(picker.value);
+    else picker.value = day;
+  });
   const prev = button("‹", () => navigateDate(shiftDay(day, -step)));
   const next = button("›", () => navigateDate(shiftDay(day, step)));
   prev.setAttribute("aria-label", "Previous " + period);
@@ -301,16 +322,17 @@ function renderWeekly(data) {
 }
 
 function renderDay(data) {
-  const { meals, drafts, day, today, activities, recovery } = data;
-  const controls = state.view === "history" ? historyControls(day)
-    : button("View history", () => { state.date = today; state.weekly = false; selectView("history"); });
+  const { meals, drafts, day, latest, activities, recovery } = data;
+  const controls = state.view === "history" ? historyControls(day, latest)
+    : button("View history", () => selectView("history"));
   const mealRows = meals.map(meal => row(meal.name, [
     meal.slot && capitalize(meal.slot), withUnit(meal.kcal, "kcal"), withUnit(meal.protein, "g protein"),
-  ].filter(Boolean).join(" · "), button("Edit", () => editMeal(meal, day), "secondary")));
-  const draftRows = drafts.map(meal => row(meal.name, "Awaiting confirmation · " + withUnit(meal.kcal, "kcal"),
+  ].filter(Boolean).join(" · "),
     node("div", { class: "actions" },
-      button("Log", control => save({ action: "approve_draft", id: meal.id, revision: meal.revision }, control), "primary"),
-      button("Discard", control => save({ action: "discard_draft", id: meal.id, revision: meal.revision }, control), "text-button"))));
+      button("Edit", () => editMeal(meal, day)),
+      button("Delete", () => confirmMealDeletion(meal), "text-button danger"))));
+  const draftRows = drafts.map(meal => row(meal.name, "Confirm in chat · " + withUnit(meal.kcal, "kcal"),
+    button("Discard", control => save({ action: "discard_draft", id: meal.id, revision: meal.revision }, control), "text-button")));
   const activityRows = activities.map(activity => row(activity.label, numeric(activity.value), null, "note-text"));
   const recoveryRows = recovery.filter(reading => recoveryLabels[reading.metric]).map(reading => {
     const [label, unit, formatter] = recoveryLabels[reading.metric];
@@ -537,6 +559,11 @@ function navigateDate(day) {
 
 function selectView(view) {
   state.view = view;
+  if (view === "history") {
+    state.date = "";
+    state.weekly = false;
+    state.week = "";
+  }
   for (const tab of document.querySelectorAll("nav button")) {
     if (tab.dataset.view === view) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
@@ -553,8 +580,9 @@ async function load() {
   try {
     const view = state.view;
     const body = view === "history" && state.weekly ? { view: "weekly", day: state.week }
+      : view === "history" ? { view, day: state.date }
       : view === "trends" ? { view, days: state.period }
-      : view === "agenda" ? { view } : { view: "day", day: view === "history" ? state.date : "" };
+      : { view: view === "today" ? "day" : view };
     const data = await api(body, controller.signal);
     if (controller.signal.aborted) return;
     if (body.view === "weekly") renderWeekly(data);
@@ -572,25 +600,35 @@ async function load() {
   }
 }
 
-async function refreshDashboard(event) {
-  const control = event.currentTarget;
-  const label = control.textContent;
-  control.disabled = true;
-  control.textContent = "Refreshing…";
-  showNotice("");
+async function refreshDashboard(manual) {
+  const label = refreshButton.textContent;
+  refreshButton.disabled = true;
+  if (manual) {
+    refreshButton.textContent = "Refreshing…";
+    showNotice("");
+  }
   try {
     const result = await api({ view: "refresh" });
-    await load();
-    showNotice(result.message, result.updated);
+    if (manual || result.updated) await load();
+    if (manual) showNotice(result.message, result.updated);
   } catch (error) {
-    showNotice(error.message);
+    if (manual) showNotice(error.message);
   } finally {
-    control.textContent = label;
-    control.disabled = false;
+    refreshButton.textContent = label;
+    refreshButton.disabled = false;
   }
 }
 
+async function openDashboard() {
+  if (refreshButton.disabled) return;
+  refreshButton.disabled = true;
+  showNotice("");
+  await load();
+  await refreshDashboard(false);
+}
+
 for (const tab of document.querySelectorAll("nav button")) tab.addEventListener("click", () => selectView(tab.dataset.view));
-document.querySelector("#refresh").addEventListener("click", refreshDashboard);
+refreshButton.addEventListener("click", () => refreshDashboard(true));
+telegram?.onEvent("activated", openDashboard);
 if (localPreview) document.querySelector(".brand").append(node("small", { class: "muted" }, "demo"));
-load();
+openDashboard();

@@ -89,7 +89,7 @@ def main():
         reading = store.get('preview_steps', 6200) + 120
         store.set_tracker(day, 2, reading)
         store.set('preview_steps', reading)
-        return {'updated': True, 'message': 'Sample Garmin activity readings refreshed.'}
+        return {'updated': True, 'message': 'Garmin stats updated.'}
 
     assistant.dashboard_garmin_refresh = sample_refresh
     assistant.dashboard_flashcards = lambda: {

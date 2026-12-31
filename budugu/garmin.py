@@ -53,6 +53,17 @@ def measurements(summary):
     return values
 
 
+def dashboard_readings(store, day):
+    activity = list(store.db.execute("""
+        SELECT label, body FROM entries JOIN trackers ON entries.tracker_id=trackers.id
+        WHERE day=? AND label LIKE 'Garmin %' ORDER BY label
+    """, (day,)))
+    recovery = list(store.db.execute("""
+        SELECT metric, value FROM recovery_readings WHERE day=? ORDER BY metric
+    """, (day,)))
+    return activity, recovery, store.get('garmin_step_goal:' + day), store.get('garmin_wake_offset:' + day)
+
+
 class GarminSync:
     def __init__(self, connections, store, now):
         self.connections = connections
@@ -155,14 +166,13 @@ class GarminSync:
         return 'updated', values
 
     def refresh_for_dashboard(self, store, now, recovery):
-        status, _ = self.refresh_measurements(store, now.date().isoformat())
-        message = REFRESH_MESSAGES[status]
-        ready = recovery.refresh_today(store, now)
-        if ready:
-            message += ' Overnight readings available.'
-        elif status == 'updated':
-            message += ' Still waiting for some overnight readings.'
-        return {'updated': status == 'updated' or ready, 'message': message}
+        day = now.date().isoformat()
+        before = dashboard_readings(store, day)
+        status, _ = self.refresh_measurements(store, day)
+        recovery.refresh_today(store, now)
+        if dashboard_readings(store, day) != before:
+            return {'updated': True, 'message': 'Garmin stats updated.'}
+        return {'updated': False, 'message': '' if status == 'updated' else REFRESH_MESSAGES[status]}
 
     def refresh_now(self,store,now,page=None):
         """Fetch today's readings on demand and synchronize the daily page."""

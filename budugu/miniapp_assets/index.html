@@ -40,5 +40,16 @@
       <button class="primary" type="submit">Save changes</button>
     </form>
   </dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-meal-title" aria-describedby="delete-meal-name">
+    <form id="delete-meal-form">
+      <h2 id="delete-meal-title">Delete meal?</h2>
+      <p id="delete-meal-name"></p>
+      <p id="delete-meal-error" class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="cancel-delete" class="secondary" type="button" autofocus>Cancel</button>
+        <button class="secondary danger" type="submit">Delete meal</button>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>
