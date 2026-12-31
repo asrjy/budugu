@@ -8,6 +8,7 @@ const notice = document.querySelector("#notice");
 const refreshButton = document.querySelector("#refresh");
 const editor = document.querySelector("#editor");
 const form = document.querySelector("#meal-form");
+const mealName = document.querySelector("#meal-name");
 const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
 const deleteDialog = document.querySelector("#delete-dialog");
@@ -49,6 +50,10 @@ function button(label, action, style = "secondary") {
   const item = node("button", { type: "button", class: style }, label);
   item.addEventListener("click", () => action(item));
   return item;
+}
+
+function externalLink(label, href, style = "secondary") {
+  return node("a", { href, target: "_blank", rel: "noopener noreferrer", class: style }, label);
 }
 
 function heading(title, sub, controls) {
@@ -214,8 +219,8 @@ function mealSlots(data) {
 }
 
 function editMeal(meal, day) {
-  editing = meal;
-  document.querySelector("#meal-title").textContent = meal.name;
+  mealName.value = meal.name;
+  editing = { ...meal, initialName: mealName.value };
   document.querySelector("#editor-error").hidden = true;
   mealDate.value = day;
   portion.value = 100;
@@ -235,8 +240,9 @@ document.querySelector("#close-editor").addEventListener("click", () => editor.c
 form.addEventListener("submit", event => {
   event.preventDefault();
   if (!editing) return;
+  const name = mealName.value === editing.initialName ? {} : { name: mealName.value.trim() };
   save({ action: "edit_meal", id: editing.id, revision: editing.revision,
-    day: mealDate.value, factor: portion.valueAsNumber / 100 },
+    day: mealDate.value, factor: portion.valueAsNumber / 100, ...name },
     form.querySelector("[type=submit]"), document.querySelector("#editor-error"));
 });
 
@@ -510,14 +516,33 @@ function flashcardPanel(plan) {
   const title = "Pending flashcards";
   if (plan.status === "disconnected") return card(title, empty("Spaced Sets is not connected."));
   if (plan.status === "unavailable") return card(title, empty("Couldn’t load Spaced Sets. Try Refresh."));
-  const link = (label, href) => node("a", { href, target: "_blank", rel: "noopener noreferrer", class: "secondary" }, label);
   if (plan.status === "setup") return card(title, link("Set up Spaced Sets", plan.url));
   const items = plan.items.map(item => row(item.title, [
     item.source, item.unseen ? "New" : "Review", `${item.low}–${item.high} min`,
   ].filter(Boolean).join(" · ")));
   return card(title, muted(`${plan.due} reviews due · ${plan.unseen} unseen`),
     ...items, items.length ? null : empty("No cards left in today’s plan."),
-    node("div", { class: "actions study-links" }, link("Today’s plan", plan.url), link("All due", plan.all_url)));
+    node("div", { class: "actions study-links" }, externalLink("Today’s plan", plan.url), externalLink("All due", plan.all_url)));
+}
+
+function renderFoods({ foods, labels }) {
+  const saved = foods.map(food => {
+    const nutrition = [
+      [food.kcal, "kcal"], [food.protein, "g protein"], [food.carbs, "g carbs"],
+      [food.fat, "g fat"], [food.fiber, "g fiber"],
+    ].filter(([value]) => value != null).map(([value, unit]) => withUnit(value, unit));
+    return row(food.name, node("span", {}, ["Per " + withUnit(food.amount, food.unit), ...nutrition].join(" · "),
+      food.sources.length ? node("span", { class: "food-sources" }, ...food.sources.map(source =>
+        source.url ? externalLink(source.name, source.url, "source-link") : node("span", {}, source.name))) : null));
+  });
+  const recent = labels.map(label => row(label.name,
+    `${label.meal} · ${shortDate.format(dateOnly(label.day))}`,
+    label.url ? externalLink("View label", label.url) : null));
+  content.replaceChildren(heading("Foods", ""),
+    node("div", { class: "stack" },
+      saved.length ? card("Saved foods", ...saved) : null,
+      recent.length ? card("Nutrition labels from meal logs", ...recent) : null,
+      saved.length || recent.length ? null : empty("Saved foods and nutrition labels from your meal logs will appear here.")));
 }
 
 function renderAgenda(data) {
@@ -588,6 +613,7 @@ async function load() {
     if (body.view === "weekly") renderWeekly(data);
     else if (view === "agenda") renderAgenda(data);
     else if (view === "trends") renderTrends(data);
+    else if (view === "foods") renderFoods(data);
     else {
       if (view === "history") state.date = data.day;
       renderDay(data);

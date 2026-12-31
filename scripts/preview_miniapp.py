@@ -54,8 +54,12 @@ def seed(store, now):
                     store.set('garmin_wake_offset:' + day, 18 if offset == 0 else -4)
                     save_reading(store, day, 'body_battery_wake', 72 + offset * 5 % 23, 'points', 'Garmin sample')
         today = now.date().isoformat()
+        yogurt_source = {'name': 'Yogurt nutrition label', 'url': 'https://example.org/yogurt-label'}
+        save(store, 'food', 'Plain Greek yogurt', {'amount': 150, 'unit': 'g', 'kcal': 100,
+                    'protein': 15, 'carbs': 7, 'fat': 1, 'sources': [yogurt_source]}, now)
         store.add(today, 'meal', {'name': 'Oats with banana and whey', 'slot': 'breakfast', 'kcal': 482,
-                                  'protein': 32, 'carbs': 64, 'fat': 12, 'fiber': 8})
+                                  'protein': 32, 'carbs': 64, 'fat': 12, 'fiber': 8,
+                                  'sources': [{'name': 'Whey package label', 'url': 'https://example.org/whey-label'}]})
         store.add(today, 'meal', {'name': 'Chicken rice bowl', 'slot': 'lunch', 'kcal': 680, 'protein': 46,
                                   'carbs': 71, 'fat': 24, 'fiber': 6})
         store.pending('meal', {'name': 'Paneer and roasted vegetables', 'day': today, 'slot': 'dinner',

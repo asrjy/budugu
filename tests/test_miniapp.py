@@ -111,6 +111,45 @@ class DashboardLedgerTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'changed'):
             self.write('edit_meal', **action)
 
+    def test_meal_rename_preserves_nutrition_and_source_details(self):
+        self.store.set('notion_tracker', {'layout': 'page'})
+        original = {'slot': 'breakfast', 'name': 'Yogurt', 'kcal': 160, 'protein': 10, 'carbs': 16, 'fat': 6,
+                    'sources': [{'name': 'Container nutrition label'}], 'ingredients': [{'food': 'Yogurt', 'amount': 150}],
+                    'food_version_id': 'fixture-reference'}
+        self.store.add(DAY, 'meal', original)
+        meal = self.call('day')['meals'][0]
+        change = dict(id=meal['id'], revision=meal['revision'], day=DAY, factor=1)
+        for bad_name in ('   ', 'x' * 241):
+            with self.subTest(name_length=len(bad_name)), self.assertRaisesRegex(ValueError, 'nonempty text'):
+                self.write('edit_meal', **change, name=bad_name)
+        self.store.set('page_dirty_days', [])
+        self.write('edit_meal', **change, name='  Strawberry yogurt  ')
+        updated = self.store.entries(DAY)[0]
+        self.assertEqual(updated['id'], meal['id'])
+        self.assertEqual(json.loads(updated['body']), {**original, 'name': 'Strawberry yogurt'})
+        self.assertEqual(self.store.get('page_dirty_days'), [DAY])
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.write('edit_meal', **change, name='Stale edit')
+
+    def test_foods_view_shows_current_references_and_latest_label_use(self):
+        macros = {'amount': 150, 'unit': 'g', 'kcal': 160, 'protein': 10, 'carbs': 16, 'fat': 6}
+        label_url = 'https://example.com/yogurt'
+        label = {'title': 'Yogurt package nutrition label', 'url': label_url}
+        original = save(self.store, 'food', 'Old yogurt', {**macros, 'sources': [label]}, NOW)
+        save(self.store, 'food', 'Strawberry yogurt', {'kcal': 165}, NOW, identity=original['id'])
+        save(self.store, 'food', 'Archived yogurt', macros, NOW, status='archived')
+        yesterday = (NOW.date() - timedelta(days=1)).isoformat()
+        self.store.add(yesterday, 'meal', {'name': 'Yesterday’s yogurt', 'sources': [label]})
+        self.store.add(DAY, 'meal', {'name': 'Yogurt and oats', 'sources': [label, {'name': 'USDA reference'}]})
+        self.store.add(DAY, 'meal', {'name': 'Crackers', 'sources': [{'name': 'Box label', 'url': 'javascript:void(0)'}]})
+        foods = self.call('foods')
+        self.assertEqual(foods['foods'], [{**macros, 'name': 'Strawberry yogurt', 'kcal': 165, 'fiber': None,
+                                           'sources': [{'name': label['title'], 'url': label_url}]}])
+        self.assertEqual(foods['labels'], [
+            {'name': 'Box label', 'url': None, 'meal': 'Crackers', 'day': DAY},
+            {'name': label['title'], 'url': label_url, 'meal': 'Yogurt and oats', 'day': DAY},
+        ])
+
     def test_delete_meal_rejects_stale_revisions_and_can_be_restored_in_chat(self):
         self.store.set('notion_tracker', {'layout': 'page'})
         day = (NOW.date() - timedelta(days=1)).isoformat()

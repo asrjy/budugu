@@ -1,6 +1,8 @@
 """The dashboard's limited set of operations on the worker's ledger."""
 import json
+import re
 from datetime import date, datetime, timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from . import study
@@ -9,7 +11,7 @@ from .history import digest, run_once
 from .ledger import delete_entry, move_entry, run_action
 from .meal_days import SLOTS, meal_slot, resolution, set_skipped
 from .notes import format_note
-from .personal import find, goal_progress
+from .personal import find, goal_progress, text
 from .store import week_end_for_day
 from .weekly import latest_closed_week, local_weekly_rows
 
@@ -21,6 +23,7 @@ HEALTH_LABELS = {
     'Garmin Resting HR (bpm)': 'resting_hr',
 }
 NUTRIENTS = ('kcal', 'protein', 'carbs', 'fat', 'fiber')
+LABEL_REFERENCE = re.compile(r'\b(?:labels?|nutrition (?:facts|panel)|packag(?:e|ing))\b', re.IGNORECASE)
 RECOVERY_METRICS = (
     'sleep_minutes', 'sleep_score', 'deep_sleep_minutes', 'rem_sleep_minutes',
     'hrv', 'body_battery_wake', 'body_battery_max', 'body_battery_min',
@@ -187,6 +190,47 @@ def require_row(row, revision):
         raise ValueError('This entry changed or was removed. Refresh the dashboard and try again.')
 
 
+def food_sources(values):
+    if not isinstance(values, list):
+        values = [values]
+    for source in values:
+        if isinstance(source, str):
+            source = {'name': source, 'url': source}
+        if not isinstance(source, dict):
+            continue
+        name = next((source[key].strip() for key in ('name', 'title', 'label', 'type')
+                     if isinstance(source.get(key), str) and source[key].strip()), '')
+        url = source.get('url')
+        try:
+            parsed = urlsplit(url) if isinstance(url, str) else None
+            if not parsed or parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None:
+                url = None
+        except ValueError:
+            url = None
+        if name or url:
+            yield {'name': name or parsed.hostname, 'url': url}
+
+
+def foods_view(store):
+    foods = []
+    for record in find(store, 'food', 'active', limit=None):
+        body = record['body']
+        foods.append({'name': record['title'], **{key: body.get(key) for key in ('amount', 'unit', *NUTRIENTS)},
+                      'sources': list(food_sources(body.get('sources') or body.get('source')))})
+
+    labels = {}
+    for row in store.db.execute("""
+        SELECT day, body FROM entries WHERE kind='meal' AND json_type(body, '$.sources')='array'
+        ORDER BY day DESC, id DESC
+    """):
+        meal = json.loads(row['body'])
+        for source in food_sources(meal['sources']):
+            if LABEL_REFERENCE.search(source['name']) or LABEL_REFERENCE.search(source['url'] or ''):
+                identity = (source['name'].casefold(), source['url'] or meal['name'].casefold())
+                labels.setdefault(identity, {**source, 'meal': meal['name'], 'day': row['day']})
+    return {'foods': foods, 'labels': list(labels.values())}
+
+
 def scale_meal(meal, factor):
     for key in NUTRIENTS:
         if meal.get(key) is not None:
@@ -215,10 +259,14 @@ def write(assistant, body, now):
         target = iso_day(body['day'])
         if type(factor) not in (int, float) or not .01 <= factor <= 10:
             raise ValueError('Enter a portion between 1% and 1,000%.')
+        meal = json.loads(row['body'])
+        name = text(body['name'], 240) if 'name' in body else meal['name']
         if target != row['day']:
             move_entry(store, row['id'], target)
-        if factor != 1:
-            meal = scale_meal(json.loads(row['body']), factor)
+        if factor != 1 or name != meal['name']:
+            if factor != 1:
+                scale_meal(meal, factor)
+            meal['name'] = name
             store.db.execute('UPDATE entries SET body=? WHERE id=?', (json.dumps(meal), row['id']))
             store.touch(target)
         return {'message': 'Meal updated.'}
@@ -280,6 +328,8 @@ def dispatch_dashboard(assistant, request, now):
         return {'days': trend_days(store, now.date(), days)}
     if view == 'agenda':
         return agenda(assistant, now)
+    if view == 'foods':
+        return foods_view(store)
     if view == 'write':
         identity = body.get('operation_id')
         if not isinstance(identity, str) or str(UUID(identity)) != identity:

@@ -62,6 +62,8 @@ def find(store, kind=None, status=None, query='', limit=30):
         AND (? IS NOT NULL OR status<>'archived')
         ORDER BY updated DESC,id DESC""",(kind,kind,status,status,status))
     terms = [term.casefold() for term in re.findall(r'\S+',query)[:12]]
+    if limit is not None:
+        limit = min(max(int(limit), 1), 100)
     result = []
     superseded=set()
     if kind=='food' and status in (None,'active'):
@@ -72,7 +74,7 @@ def find(store, kind=None, status=None, query='', limit=30):
             continue
         if all(term in (row['title']+' '+row['body']).casefold() for term in terms):
             result.append(as_record(row))
-            if len(result)>=min(max(int(limit),1),100):
+            if limit is not None and len(result) >= limit:
                 break
     return result
 

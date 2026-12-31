@@ -136,6 +136,8 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .study-links { margin-top: 12px; gap: 8px; }
 a.secondary { display: inline-flex; align-items: center; text-decoration: none; }
+.food-sources { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .35rem; }
+.source-link { color: var(--accent-hover); }
 .muted, .item small { color: var(--muted); font-size: .78rem; }
 .empty { font-size: .85rem; color: var(--muted); margin: 10px 0 2px; }
 label { display: grid; gap: 5px; font-weight: 500; font-size: .8rem; color: var(--muted); }
