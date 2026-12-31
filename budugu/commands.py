@@ -13,7 +13,7 @@ from .budget_forecast import forecast
 from .notes import format_note
 
 
-COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','money','study')
+COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','money','study','insights')
 
 
 def render(assistant, command, now, operation_id=None, args=''):
@@ -22,6 +22,22 @@ def render(assistant, command, now, operation_id=None, args=''):
     if command=='study':
         from .study import render as render_study
         return render_study(store,args,now,operation_id)
+    if command == 'insights':
+        from .insights import describe, report
+        setting = args.strip().lower()
+        if setting in ('pause', 'resume'):
+            def set_alerts():
+                store.set('insight_alerts', setting == 'resume')
+                return 'Insight alerts paused.' if setting == 'pause' else 'Insight alerts enabled.'
+            return run_once(store.db, operation_id, {'type': 'insight_alerts', 'setting': setting}, set_alerts)
+        if setting:
+            return 'Use /insights to see patterns, /insights pause to stop Telegram alerts, or /insights resume to turn them back on.'
+        findings = report(store, day)['findings']
+        if not findings:
+            return 'No consistent pattern with enough recorded data in the last 90 days.'
+        details = '\n\n'.join(describe(item) for item in findings[:4])
+        return (f"Insights · last 90 completed days\n\n{details}\n\n"
+                "Each comparison shows group medians and the number of matched days. Associations only.")
     if command=='money':
         from .money import render as money_summary
         return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'), args, store=store)

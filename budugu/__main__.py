@@ -29,7 +29,7 @@ from .budget_forecast import check as check_budget
 from .recovery import RecoverySync
 from .meal_days import checkins as meal_checkins
 from .health import check as check_health
-from . import study
+from . import insights, study
 
 
 log = logging.getLogger('budugu')
@@ -188,6 +188,7 @@ def run():
                 tick_personal(store,now)
                 meal_checkins(store,now)
                 study.tick(store,now)
+                insights.tick(store,now)
                 personal_after = time.monotonic()+30
             if time.monotonic()>=budget_after:
                 check_budget(store,model,now)

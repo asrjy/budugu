@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from . import study
+from . import insights, memory, study
 from .clients import RemoteError
 from .history import digest, run_once
 from .ledger import delete_entry, move_entry, run_action
@@ -249,6 +249,16 @@ def scale_meal(meal, factor):
 def write(assistant, body, now):
     store = assistant.store
     action = body.get('action')
+    if action in ('correct_memory', 'forget_memory'):
+        return memory.change(assistant, body, now)
+    if action == 'insight_alerts':
+        enabled = body.get('enabled')
+        if type(enabled) is not bool:
+            raise ValueError('Choose an insight alert setting.')
+        if body.get('revision') != digest(store.get('insight_alerts', True)):
+            raise ValueError('Insight alerts changed. Refresh and try again.')
+        store.set('insight_alerts', enabled)
+        return {'message': 'Insight alerts enabled.' if enabled else 'Insight alerts paused.'}
     if action in ('edit_meal', 'delete_meal'):
         row = store.db.execute("SELECT * FROM entries WHERE id=? AND kind='meal'", (body['id'],)).fetchone()
         require_row(row, body.get('revision'))
@@ -330,6 +340,10 @@ def dispatch_dashboard(assistant, request, now):
         return agenda(assistant, now)
     if view == 'foods':
         return foods_view(store)
+    if view == 'memory':
+        return memory.view(store)
+    if view == 'insights':
+        return insights.report(store, now.date())
     if view == 'write':
         identity = body.get('operation_id')
         if not isinstance(identity, str) or str(UUID(identity)) != identity:

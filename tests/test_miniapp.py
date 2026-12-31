@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from budugu.app import Assistant, ZONE
 from budugu.clients import RemoteError
 from budugu.garmin import GarminSync
+from budugu.insights import tick as tick_insights
 from budugu.ledger import dispatch
 from budugu.miniapp import MiniAppServer, validate_launch
 from budugu.notes import format_note
@@ -92,6 +93,91 @@ class DashboardLedgerTests(unittest.TestCase):
 
     def write(self, action, operation_id=None, **body):
         return self.call('write', operation_id=operation_id or str(uuid4()), action=action, **body)
+
+    def test_memory_correction_updates_the_fact_used_by_chat(self):
+        self.store.db.execute("INSERT INTO memory VALUES ('usual shake', 'One scoop')")
+        self.store.db.execute("DELETE FROM change_history WHERE entity='memory'")
+        fact = self.call('memory')['items'][0]
+        self.assertIsNone(fact['updated'])
+        self.write('correct_memory', kind=fact['kind'], id=fact['id'],
+                   revision=fact['revision'], value='Two scoops')
+        settings = dispatch(self.assistant, {'method': 'read_settings'}, NOW)
+        self.assertEqual(settings['memory']['usual shake'], 'Two scoops')
+        updated = self.call('memory')['items'][0]
+        self.assertEqual(updated['source'], 'Dashboard correction')
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            self.write('forget_memory', kind=fact['kind'], id=fact['id'], revision=fact['revision'])
+
+    def test_memory_shows_learning_evidence_and_forgets_the_preference(self):
+        operation = {'type': 'learn_preference', 'scope': 'units', 'name': 'distance', 'value': 'km'}
+        for evidence in ('Used km in a run log', 'Asked for km in a walk summary', 'Preferred km in a route'):
+            dispatch(self.assistant, {'method': 'apply_action', 'action': {**operation, 'evidence': evidence}}, NOW)
+        item = self.call('memory')['items'][0]
+        self.assertEqual(item['source'], 'Inferred')
+        self.assertIn('Asked for km in a walk summary', item['evidence'])
+        self.write('correct_memory', kind=item['kind'], id=item['id'], revision=item['revision'], value='miles')
+        item = self.call('memory')['items'][0]
+        self.assertEqual((item['source'], item['value']), ('Owner confirmed', 'miles'))
+        self.write('forget_memory', kind=item['kind'], id=item['id'], revision=item['revision'])
+        result = dispatch(self.assistant, {'method': 'apply_action', 'action': {
+            **operation, 'evidence': 'Used km again',
+        }}, NOW)
+        self.assertFalse(result['learned'])
+        self.assertEqual(self.call('memory')['items'], [])
+        self.assertEqual(dispatch(self.assistant, {'method': 'read_settings'}, NOW)['learned_preferences'], [])
+
+    def test_insights_match_previous_day_workouts_to_the_correct_night(self):
+        self.store.db.execute("INSERT INTO trackers VALUES (2,'Mobility','yes/no',2,1)")
+        for offset in range(1, 91):
+            day = NOW.date() - timedelta(days=offset)
+            if offset % 3:
+                self.store.set_tracker((day - timedelta(days=1)).isoformat(), 1,
+                                       'Done' if offset % 3 == 1 else 'Skipped')
+            # There is no contrast within each half for this habit.
+            self.store.set_tracker((day - timedelta(days=1)).isoformat(), 2,
+                                   'Done' if offset < 45 else 'Skipped')
+            save_reading(self.store, day.isoformat(), 'sleep_minutes',
+                         {0: 590, 1: 465, 2: 420}[offset % 3], 'min', 'fixture')
+        report = self.call('insights')
+        self.assertEqual(len(report['findings']), 1)
+        finding = report['findings'][0]
+        self.assertEqual(finding['title'], 'Workout and next morning’s sleep duration')
+        self.assertEqual(finding['groups'], [
+            {'label': 'Workout logged', 'value': 465, 'days': 30},
+            {'label': 'Workout marked skipped', 'value': 420, 'days': 30},
+        ])
+
+    def test_insights_only_use_complete_nutrition_days_and_send_a_new_pattern_once(self):
+        for offset in range(1, 91):
+            day = NOW.date() - timedelta(days=offset)
+            previous = (day - timedelta(days=1)).isoformat()
+            kcal, sleep = {0: (3000, 800), 1: (2100, 390), 2: (1700, 450)}[offset % 3]
+            self.store.add(previous, 'meal', {'slot': 'lunch', 'name': 'Fixture meal',
+                                             'kcal': kcal, 'protein': 100, 'carbs': 200, 'fat': 45})
+            if offset % 3:
+                for slot in ('breakfast', 'dinner'):
+                    self.write('meal_skip', day=previous, slot=slot, skipped=True)
+            save_reading(self.store, day.isoformat(), 'sleep_minutes', sleep, 'min', 'fixture')
+        save_reading(self.store, DAY, 'sleep_minutes', 900, 'min', 'today is still open')
+        report = self.call('insights')
+        self.assertEqual(report['findings'][0]['groups'], [
+            {'label': 'Intake ≥ 1900 kcal', 'value': 390, 'days': 30},
+            {'label': 'Intake < 1900 kcal', 'value': 450, 'days': 30},
+        ])
+        paused_command = dispatch(self.assistant, {
+            'method': 'command', 'command': 'insights', 'args': 'pause', 'operation_id': 'telegram-command:1:insights',
+        }, NOW)
+        self.assertEqual(paused_command['message'], 'Insight alerts paused.')
+        tick_insights(self.store, NOW)
+        self.assertEqual(self.store.db.execute('SELECT count(*) FROM outbox').fetchone()[0], 0)
+        paused = self.call('insights')
+        self.write('insight_alerts', enabled=True, revision=paused['revision'])
+        tick_insights(self.store, NOW)
+        tick_insights(self.store, NOW)
+        tick_insights(self.store, NOW + timedelta(days=7))
+        messages = self.store.db.execute('SELECT body FROM outbox').fetchall()
+        self.assertEqual(len(messages), 1)
+        self.assertIn('Logged intake and next morning’s sleep duration', messages[0]['body'])
 
     def test_meal_edit_moves_scales_and_retries_once(self):
         self.store.set('notion_tracker', {'layout': 'page'})

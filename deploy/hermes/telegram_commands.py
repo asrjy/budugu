@@ -18,6 +18,7 @@ COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker
     ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
     ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
     ('commitments','Outstanding commitments'),('money','Today’s Fold spending'),('study','Study plan and available time'),
+    ('insights','Patterns in sleep, recovery and daily habits'),
     MEALIFY_COMMAND)
 MEALIFY_REQUEST = re.compile(r'^\s*(?:/mealify(?:@\w+)?|mealify)(?=$|[\s:])',re.I)
 MEALIFY_NUMBER = re.compile(r'^\s*[0-9]{1,3}\s*$')
@@ -48,7 +49,7 @@ def request_ledger(payload):
 def request_command(command,operation_id=None,args=''):
     try:
         payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
-        if command in ('money','study'):
+        if command in ('money','study','insights'):
             payload['args'] = args
         payload = request_ledger(payload)
         if isinstance(payload.get('error'),str):

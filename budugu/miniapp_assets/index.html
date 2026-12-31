@@ -19,6 +19,7 @@
         <button type="button" data-view="trends">Trends</button>
         <button type="button" data-view="foods">Foods</button>
         <button type="button" data-view="agenda">Agenda</button>
+        <button type="button" data-view="memory">Memory</button>
       </nav>
       <button type="button" id="theme-toggle" class="secondary" aria-label="Switch theme">◐</button>
       <button type="button" id="refresh" class="secondary" title="Refresh today’s Garmin activity and recovery">Refresh</button>
@@ -49,6 +50,18 @@
       <div class="actions">
         <button id="cancel-delete" class="secondary" type="button" autofocus>Cancel</button>
         <button class="secondary danger" type="submit">Delete meal</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="memory-dialog" aria-labelledby="memory-title">
+    <form id="memory-form">
+      <h2 id="memory-title"></h2>
+      <p id="memory-description"></p>
+      <label id="memory-value-label">Corrected value<textarea id="memory-value" rows="4"></textarea></label>
+      <p id="memory-error" class="form-error" role="alert" hidden></p>
+      <div class="actions">
+        <button id="close-memory" class="secondary" type="button">Cancel</button>
+        <button id="save-memory" class="primary" type="submit"></button>
       </div>
     </form>
   </dialog>

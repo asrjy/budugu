@@ -13,11 +13,17 @@ const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
 const deleteDialog = document.querySelector("#delete-dialog");
 const deleteForm = document.querySelector("#delete-meal-form");
+const memoryDialog = document.querySelector("#memory-dialog");
+const memoryValue = document.querySelector("#memory-value");
+const memorySubmit = document.querySelector("#save-memory");
+const memoryError = document.querySelector("#memory-error");
 const theme = matchMedia("(prefers-color-scheme: dark)");
-const state = { view: "today", date: "", weekly: false, week: "", period: 7, metric: "balance" };
+const state = { view: "today", date: "", weekly: false, week: "", period: 7, metric: "balance",
+  insights: false, memoryQuery: "" };
 let loading;
 let editing;
 let deleting;
+let memoryEdit;
 let writing = false;
 
 const themeButton = document.querySelector("#theme-toggle");
@@ -507,9 +513,35 @@ function renderTrends(data) {
       stats.count ? node("p", { class: "muted" }, `Net on finalized days ${formatMetric(key, Math.round(stats.net))}`) : null) : null,
     stats.available ? node("details", {}, node("summary", {}, "Daily values"), table) : null);
   content.replaceChildren(
-    heading("Trends", `${shortDate.format(dateOnly(days[0].day))} – ${shortDate.format(dateOnly(days.at(-1).day))}`, range),
+    heading("Trends", `${shortDate.format(dateOnly(days[0].day))} – ${shortDate.format(dateOnly(days.at(-1).day))}`,
+      node("div", { class: "controls" }, range, button("Insights", () => showInsights(true)))),
     node("div", { class: "trend-grid", "aria-label": "Trend highlights" }, ...highlights),
     detail);
+}
+
+function showInsights(open) {
+  state.insights = open;
+  showNotice("");
+  load();
+}
+
+function renderInsights(data) {
+  const range = shortDate.format(dateOnly(data.start)) + " – " + shortDate.format(dateOnly(data.end));
+  const findings = data.findings.map(finding => {
+    const groups = finding.groups.map(group => node("div", {},
+      node("dt", {}, group.label),
+      node("dd", {}, node("strong", {}, withUnit(group.value, finding.unit)),
+        node("small", { class: "muted" }, `${group.days} days`))));
+    return card(finding.title, node("dl", { class: "insight-groups" }, ...groups));
+  });
+  const alerts = button(data.alerts ? "Pause Telegram alerts" : "Enable Telegram alerts", control =>
+    save({ action: "insight_alerts", enabled: !data.alerts, revision: data.revision }, control));
+  const method = "Comparisons use matched days and show the median for each group. A pattern needs at least 24 paired readings and must hold in both halves of the period. Unrecorded habits and incomplete meal days are excluded where relevant.";
+  content.replaceChildren(heading("Insights", range, button("Charts", () => showInsights(false))),
+    node("div", { class: "stack" },
+      card("Telegram alerts", muted("At most one new insight per week."), node("div", { class: "actions" }, alerts)),
+      ...(findings.length ? findings : [card("Patterns", empty("No consistent pattern with enough recorded data yet."))]),
+      muted(method + " These comparisons show associations only.")));
 }
 
 function flashcardPanel(plan) {
@@ -575,6 +607,67 @@ function renderAgenda(data) {
         card("Meal check-ins", schedule))));
 }
 
+function openMemoryDialog(item, forget) {
+  memoryEdit = { item, forget };
+  document.querySelector("#memory-title").textContent = forget ? "Forget memory?" : "Correct memory";
+  document.querySelector("#memory-description").textContent = forget
+    ? `Remove “${item.title}” from Budugu’s active memory. Audit history and past chats retain their records.`
+    : item.title;
+  document.querySelector("#memory-value-label").hidden = forget;
+  memoryValue.required = !forget;
+  memoryValue.disabled = forget;
+  memoryValue.maxLength = item.kind === "fact" ? 500 : 2000;
+  memoryValue.value = forget ? "" : item.value;
+  memorySubmit.textContent = forget ? "Forget" : "Save correction";
+  memorySubmit.className = forget ? "secondary danger" : "primary";
+  memoryError.hidden = true;
+  memoryDialog.showModal();
+  if (forget) document.querySelector("#close-memory").focus();
+}
+
+document.querySelector("#close-memory").addEventListener("click", () => memoryDialog.close());
+document.querySelector("#memory-form").addEventListener("submit", event => {
+  event.preventDefault();
+  const { item, forget } = memoryEdit;
+  save({ action: forget ? "forget_memory" : "correct_memory", id: item.id, kind: item.kind,
+    revision: item.revision, ...(forget ? {} : { value: memoryValue.value.trim() }) }, memorySubmit, memoryError);
+});
+
+function renderMemory({ items }) {
+  const search = node("input", { type: "search", "aria-label": "Search memories", placeholder: "Search memories",
+    value: state.memoryQuery });
+  const list = node("div", { class: "stack" });
+  function filter() {
+    state.memoryQuery = search.value;
+    const query = search.value.trim().toLocaleLowerCase();
+    const groups = [
+      ["Saved facts", "fact"],
+      ["Learned preferences", "preference"],
+    ];
+    const shown = groups.map(([title, kind]) => {
+      const matches = items.filter(item => item.kind === kind && [item.title, item.value, ...item.evidence]
+        .some(value => value.toLocaleLowerCase().includes(query)));
+      if (!matches.length) return null;
+      return card(title, ...matches.map(item => {
+        const source = [item.source, item.updated && shortDate.format(new Date(item.updated))].filter(Boolean).join(" · ");
+        return row(item.title, node("span", {},
+          node("span", { class: "memory-value" }, item.value),
+          node("span", { class: "memory-source" }, source),
+          item.evidence.length ? node("details", {},
+            node("summary", {}, "Evidence"),
+            node("ul", {}, ...item.evidence.map(entry => node("li", {}, entry)))) : null),
+          node("div", { class: "actions" },
+            button("Correct", () => openMemoryDialog(item, false)),
+            button("Forget", () => openMemoryDialog(item, true), "text-button danger")), "memory-detail");
+      }));
+    }).filter(Boolean);
+    list.replaceChildren(...(shown.length ? shown : [empty(query ? "No matching memories." : "No active memories saved.")]));
+  }
+  search.addEventListener("input", filter);
+  filter();
+  content.replaceChildren(heading("Memory", "Facts and preferences saved in Budugu.", search), list);
+}
+
 function navigateDate(day) {
   if (state.weekly) state.week = day;
   else state.date = day;
@@ -606,14 +699,16 @@ async function load() {
     const view = state.view;
     const body = view === "history" && state.weekly ? { view: "weekly", day: state.week }
       : view === "history" ? { view, day: state.date }
-      : view === "trends" ? { view, days: state.period }
+      : view === "trends" ? (state.insights ? { view: "insights" } : { view, days: state.period })
       : { view: view === "today" ? "day" : view };
     const data = await api(body, controller.signal);
     if (controller.signal.aborted) return;
     if (body.view === "weekly") renderWeekly(data);
     else if (view === "agenda") renderAgenda(data);
+    else if (body.view === "insights") renderInsights(data);
     else if (view === "trends") renderTrends(data);
     else if (view === "foods") renderFoods(data);
+    else if (view === "memory") renderMemory(data);
     else {
       if (view === "history") state.date = data.day;
       renderDay(data);

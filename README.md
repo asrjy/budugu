@@ -169,6 +169,10 @@ Opening the dashboard shows the saved readings, then checks Garmin Connect for t
 
 **Foods** shows the current saved food references with serving sizes and nutrition, plus nutrition-label sources from past meal logs. Save a food reference from chat to make its label values reusable.
 
+Open **Trends → Insights** or use `/insights` to see repeatable patterns across the last 90 completed dates. Comparisons use Garmin sleep and recovery readings alongside complete meal logs and explicitly recorded workouts and habits. A pattern must have at least 24 matched dates and hold in both halves of the period. Budugu sends at most one new insight per week without model calls. Pause these alerts from Insights or with `/insights pause`.
+
+Open **Memory** to search, inspect, correct or forget Budugu's saved facts and learned preferences. The view shows recorded sources and evidence where available. Forgetting removes the item from active memory. Audit history, old chats and Hermes's separate profile memory stay outside this view.
+
 The dashboard uses the Spaced Sets theme and follows Telegram’s color scheme by default. Use **◐** to choose a light or dark theme on this device. Timestamped note entries start on separate lines in the dashboard, tracker views, and chat reports.
 
 To preview the screens, run `python scripts/preview_miniapp.py` and open the printed URL. The preview uses an in-memory sample ledger. Add `--port 18775` if the default port is in use.

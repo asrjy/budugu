@@ -33,6 +33,11 @@ def preference(store, operation, now, evidence_id):
     explicit=operation.get('explicit') is True
     if scope not in SAFE_SCOPES:
         raise ValueError('This preference needs an explicit owner-approved memory or permission change.')
+    title=f'{scope}: {name}'
+    existing=next((record for record in personal.find(store,'preference',query=name,limit=None)
+                   if record['title']==title),None)
+    if not explicit and existing and existing['body']['certainty']=='explicit':
+        return {'learned':False,'reason':'The owner already confirmed this preference.'}
     store.db.execute('INSERT OR IGNORE INTO learning_evidence(scope,name,value,evidence_id,evidence) VALUES (?,?,?,?,?)',
                      (scope,name,value,evidence_id,evidence))
     rows=store.db.execute('SELECT value,evidence,rejected FROM learning_evidence WHERE scope=? AND name=?',(scope,name)).fetchall()
@@ -40,8 +45,6 @@ def preference(store, operation, now, evidence_id):
         return {'learned':False,'reason':'Conflicting or rejected evidence. Ask the owner before changing this preference.'}
     if not explicit and sum(row['value']==value for row in rows)<3:
         return {'learned':False,'reason':'More distinct evidence is needed.'}
-    title=f'{scope}: {name}'
-    existing=next((r for r in personal.find(store,'preference',query=name,limit=100) if r['title']==title),None)
     record=personal.save(store,'preference',title,{'value':value,'evidence':evidence,'certainty':'explicit' if explicit else 'inferred',
                                                   'scope':scope,'name':name},now,existing['id'] if existing else None,status='active')
     return {'learned':True,'record':record}
@@ -51,7 +54,14 @@ def forget(store,identity,now):
     record=personal.get(store,identity)
     if record['kind']=='preference':
         body=record['body']
-        store.db.execute('UPDATE learning_evidence SET rejected=1 WHERE scope=? AND name=?',(body.get('scope'),body.get('name')))
+        title_scope, _, title_name = record['title'].partition(': ')
+        scope, name = body.get('scope', title_scope), body.get('name', title_name)
+        if scope in SAFE_SCOPES and name:
+            store.db.execute('UPDATE learning_evidence SET rejected=1 WHERE scope=? AND name=?',(scope,name))
+            store.db.execute("""
+                INSERT OR IGNORE INTO learning_evidence(scope,name,value,evidence_id,evidence,rejected)
+                VALUES (?,?,?,?,?,1)
+            """, (scope,name,body['value'],'forgot:'+identity,'Owner asked Budugu to forget this preference.'))
     if record['kind']=='workflow' and record['body'].get('pattern_signature'):
         patterns=set(store.get('rejected_workflow_patterns',[]))
         patterns.add(record['body']['pattern_signature'])
