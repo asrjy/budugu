@@ -134,6 +134,13 @@ progress::-moz-progress-bar { background: var(--accent); border-radius: 3px; }
 .item small { display: block; margin-top: 3px; }
 .item .note-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .item .text-button { padding-inline: 8px; }
+.meal-item { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 4px 8px; }
+.meal-actions { display: flex; gap: 4px; }
+.meal-summary, .meal-details { grid-column: 1 / -1; overflow-wrap: anywhere; font-size: .8rem; }
+.meal-details { color: var(--muted); }
+.meal-details summary { width: fit-content; cursor: pointer; }
+.meal-details p { margin-top: 4px; white-space: pre-wrap; }
+#delete-meal-name { overflow-wrap: anywhere; }
 .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .study-links { margin-top: 12px; gap: 8px; }
 a.secondary { display: inline-flex; align-items: center; text-decoration: none; }

@@ -199,7 +199,8 @@ class DashboardLedgerTests(unittest.TestCase):
 
     def test_meal_rename_preserves_nutrition_and_source_details(self):
         self.store.set('notion_tracker', {'layout': 'page'})
-        original = {'slot': 'breakfast', 'name': 'Yogurt', 'kcal': 160, 'protein': 10, 'carbs': 16, 'fat': 6,
+        original = {'name': 'Breakfast: Strawberry yogurt, granola and half a sliced banana',
+                    'kcal': 160, 'protein': 10, 'carbs': 16, 'fat': 6,
                     'sources': [{'name': 'Container nutrition label'}], 'ingredients': [{'food': 'Yogurt', 'amount': 150}],
                     'food_version_id': 'fixture-reference'}
         self.store.add(DAY, 'meal', original)
@@ -209,13 +210,22 @@ class DashboardLedgerTests(unittest.TestCase):
             with self.subTest(name_length=len(bad_name)), self.assertRaisesRegex(ValueError, 'nonempty text'):
                 self.write('edit_meal', **change, name=bad_name)
         self.store.set('page_dirty_days', [])
-        self.write('edit_meal', **change, name='  Strawberry yogurt  ')
+        self.write('edit_meal', **change, name='  Strawberry yogurt  ', summary='  Yogurt with granola and banana.  ',
+                   note='Half a banana.\nTwo spoonfuls of granola.')
         updated = self.store.entries(DAY)[0]
         self.assertEqual(updated['id'], meal['id'])
-        self.assertEqual(json.loads(updated['body']), {**original, 'name': 'Strawberry yogurt'})
+        self.assertEqual(json.loads(updated['body']), {**original, 'name': 'Strawberry yogurt', 'slot': 'breakfast',
+                         'summary': 'Yogurt with granola and banana.', 'note': 'Half a banana.\nTwo spoonfuls of granola.'})
         self.assertEqual(self.store.get('page_dirty_days'), [DAY])
         with self.assertRaisesRegex(ValueError, 'changed'):
             self.write('edit_meal', **change, name='Stale edit')
+        meal = self.call('day')['meals'][0]
+        self.assertEqual(meal['summary'], 'Yogurt with granola and banana.')
+        self.assertEqual(meal['note'], 'Half a banana.\nTwo spoonfuls of granola.')
+        self.write('edit_meal', **{**change, 'revision': meal['revision']}, note=' ')
+        cleared = self.call('day')['meals'][0]
+        self.assertIsNone(cleared['note'])
+        self.assertEqual(cleared['summary'], meal['summary'])
 
     def test_foods_view_shows_current_references_and_latest_label_use(self):
         macros = {'amount': 150, 'unit': 'g', 'kcal': 160, 'protein': 10, 'carbs': 16, 'fat': 6}
@@ -259,7 +269,7 @@ class DashboardLedgerTests(unittest.TestCase):
 
     def test_meal_drafts_can_only_be_logged_through_chat(self):
         payload = {'name': 'Eggs', 'slot': 'breakfast', 'day': DAY, 'kcal': 200,
-                   'protein': 15, 'carbs': 2, 'fat': 10}
+                   'protein': 15, 'carbs': 2, 'fat': 10, 'summary': 'Eggs on toast.', 'note': 'Two poached eggs.'}
         self.store.pending('meal', payload)
         draft = self.call('day')['drafts'][0]
         with self.assertRaisesRegex(ValueError, 'Unknown dashboard action'):
@@ -268,6 +278,10 @@ class DashboardLedgerTests(unittest.TestCase):
         dispatch(self.assistant, {'method': 'apply_action',
                  'action': {'type': 'apply', 'draft_id': draft['id']}}, NOW)
         self.assertFalse(self.call('day')['drafts'])
+        meal = self.call('day')['meals'][0]
+        for key in ('summary', 'note'):
+            self.assertEqual(draft[key], payload[key])
+            self.assertEqual(meal[key], payload[key])
         self.store.pending('meal', payload)
         draft = self.call('day')['drafts'][0]
         self.write('discard_draft', id=draft['id'], revision=draft['revision'])

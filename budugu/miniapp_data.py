@@ -9,7 +9,7 @@ from . import insights, memory, study
 from .clients import RemoteError
 from .history import digest, run_once
 from .ledger import delete_entry, move_entry, run_action
-from .meal_days import SLOTS, meal_slot, resolution, set_skipped
+from .meal_days import MEAL_DESCRIPTION_LIMITS, SLOTS, meal_descriptions, meal_slot, resolution, set_skipped
 from .notes import format_note
 from .personal import find, goal_progress, text
 from .store import week_end_for_day
@@ -44,6 +44,7 @@ def meal_view(row):
         'name': meal['name'],
         'slot': meal_slot(meal),
         'assumption': meal.get('assumption'),
+        **{key: meal.get(key) for key in MEAL_DESCRIPTION_LIMITS},
         **{key: meal.get(key) for key in NUTRIENTS},
     }
 
@@ -270,13 +271,22 @@ def write(assistant, body, now):
         if type(factor) not in (int, float) or not .01 <= factor <= 10:
             raise ValueError('Enter a portion between 1% and 1,000%.')
         meal = json.loads(row['body'])
-        name = text(body['name'], 240) if 'name' in body else meal['name']
+        changes = meal_descriptions(body)
+        if 'name' in body:
+            changes['name'] = text(body['name'], 240)
+            slot = meal_slot(meal)
+            if slot and slot != meal.get('slot') and changes['name'] != meal['name']:
+                changes['slot'] = slot
         if target != row['day']:
             move_entry(store, row['id'], target)
-        if factor != 1 or name != meal['name']:
+        if factor != 1 or any(value != meal.get(key, '') for key, value in changes.items()):
             if factor != 1:
                 scale_meal(meal, factor)
-            meal['name'] = name
+            for key, value in changes.items():
+                if value:
+                    meal[key] = value
+                else:
+                    meal.pop(key, None)
             store.db.execute('UPDATE entries SET body=? WHERE id=?', (json.dumps(meal), row['id']))
             store.touch(target)
         return {'message': 'Meal updated.'}

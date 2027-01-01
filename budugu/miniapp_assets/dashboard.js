@@ -8,7 +8,11 @@ const notice = document.querySelector("#notice");
 const refreshButton = document.querySelector("#refresh");
 const editor = document.querySelector("#editor");
 const form = document.querySelector("#meal-form");
-const mealName = document.querySelector("#meal-name");
+const mealFields = {
+  name: document.querySelector("#meal-name"),
+  summary: document.querySelector("#meal-summary"),
+  note: document.querySelector("#meal-note"),
+};
 const mealDate = document.querySelector("#meal-date");
 const portion = document.querySelector("#portion");
 const deleteDialog = document.querySelector("#delete-dialog");
@@ -225,8 +229,12 @@ function mealSlots(data) {
 }
 
 function editMeal(meal, day) {
-  mealName.value = meal.name;
-  editing = { ...meal, initialName: mealName.value };
+  const initial = {};
+  for (const [key, input] of Object.entries(mealFields)) {
+    input.value = meal[key] ?? "";
+    initial[key] = input.value;
+  }
+  editing = { ...meal, initial };
   document.querySelector("#editor-error").hidden = true;
   mealDate.value = day;
   portion.value = 100;
@@ -246,9 +254,12 @@ document.querySelector("#close-editor").addEventListener("click", () => editor.c
 form.addEventListener("submit", event => {
   event.preventDefault();
   if (!editing) return;
-  const name = mealName.value === editing.initialName ? {} : { name: mealName.value.trim() };
+  const changes = {};
+  for (const [key, input] of Object.entries(mealFields)) {
+    if (input.value !== editing.initial[key]) changes[key] = input.value.trim();
+  }
   save({ action: "edit_meal", id: editing.id, revision: editing.revision,
-    day: mealDate.value, factor: portion.valueAsNumber / 100, ...name },
+    day: mealDate.value, factor: portion.valueAsNumber / 100, ...changes },
     form.querySelector("[type=submit]"), document.querySelector("#editor-error"));
 });
 
@@ -333,17 +344,31 @@ function renderWeekly(data) {
       coachCard(data.coach_notes)));
 }
 
+function mealRow(meal, nutrition, ...actions) {
+  const characters = Array.from(meal.name);
+  const maxTitleLength = 48;
+  const shortened = characters.length > maxTitleLength;
+  const prefix = shortened ? characters.slice(0, maxTitleLength - 1).join("") : "";
+  const title = shortened ? (prefix.replace(/\s+\S*$/, "") || prefix) + "…" : meal.name;
+  const fullDetails = [shortened && meal.name, meal.note, meal.assumption].filter(Boolean);
+  return node("div", { class: "item meal-item" },
+    node("div", {}, node("h3", {}, title), node("small", {}, nutrition)),
+    node("div", { class: "meal-actions" }, ...actions),
+    meal.summary ? node("p", { class: "meal-summary" }, meal.summary) : null,
+    fullDetails.length ? node("details", { class: "meal-details" }, node("summary", {}, "Details"),
+      ...fullDetails.map(detail => node("p", {}, detail))) : null);
+}
+
 function renderDay(data) {
   const { meals, drafts, day, latest, activities, recovery } = data;
   const controls = state.view === "history" ? historyControls(day, latest)
     : button("View history", () => selectView("history"));
-  const mealRows = meals.map(meal => row(meal.name, [
+  const mealRows = meals.map(meal => mealRow(meal, [
     meal.slot && capitalize(meal.slot), withUnit(meal.kcal, "kcal"), withUnit(meal.protein, "g protein"),
   ].filter(Boolean).join(" · "),
-    node("div", { class: "actions" },
-      button("Edit", () => editMeal(meal, day)),
-      button("Delete", () => confirmMealDeletion(meal), "text-button danger"))));
-  const draftRows = drafts.map(meal => row(meal.name, "Confirm in chat · " + withUnit(meal.kcal, "kcal"),
+    button("Edit", () => editMeal(meal, day)),
+    button("Delete", () => confirmMealDeletion(meal), "text-button danger")));
+  const draftRows = drafts.map(meal => mealRow(meal, "Confirm in chat · " + withUnit(meal.kcal, "kcal"),
     button("Discard", control => save({ action: "discard_draft", id: meal.id, revision: meal.revision }, control), "text-button")));
   const activityRows = activities.map(activity => row(activity.label, numeric(activity.value), null, "note-text"));
   const recoveryRows = recovery.filter(reading => recoveryLabels[reading.metric]).map(reading => {

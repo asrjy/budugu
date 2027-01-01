@@ -61,19 +61,28 @@ def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
              price_inr: float | None = None, price_estimated: bool | None = None,
              preview: bool = False, fiber: float | None = None, slot: str = '',
              sources: list[dict] | None = None, ingredients: list[dict] | None = None,
-             confidence: str = '', food_version_id: str = '', operation_id: str = '', occurrence: int = 1) -> dict:
+             confidence: str = '', food_version_id: str = '', operation_id: str = '', occurrence: int = 1,
+             summary: str | None = None, note: str | None = None) -> dict:
     """Log or correct a meal with calories, grams of macros, dietary fiber, and optional price in INR.
 
     Use day=YYYY-MM-DD for a meal eaten on a previous or future date. Omit day
     for today or to preserve an existing meal's date when editing through entry_id.
     To change only an existing entry's date, use move_entry. Set preview for an
     estimate without logging. The owner's automatic/confirm preference applies.
+
+    Aim for a 2–5 word dish name. Use summary (up to 120 characters) for the main
+    components and note (up to 1000 characters) for portions or preparation details.
+    Omit these fields to keep them on a correction, or pass empty text to clear them.
     """
     action = {'type':'meal','name':name,'kcal':kcal,'protein':protein,'carbs':carbs,
               'fat':fat,'assumption':assumption,'preview':preview}
     for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),('fiber',fiber),('sources',sources),('ingredients',ingredients)]:
         if value is not None:
             action[key] = value
+    if summary is not None:
+        action['summary'] = summary
+    if note is not None:
+        action['note'] = note
     if day:
         action['day'] = day
     if slot:

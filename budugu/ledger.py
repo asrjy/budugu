@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta
 
 from .app import day_key, short
 from .history import read_history, restore_change, run_once
-from .meal_days import resolution, set_skipped
+from .meal_days import MEAL_DESCRIPTION_LIMITS, resolution, set_skipped
 from .notes import format_note
 from .projection import conflicts, restore_projection
 from . import personal, learning
@@ -36,7 +36,8 @@ def read_entries(assistant, start, end, now):
         pending = []
         for row in drafts:
             meal = json.loads(row['body'])
-            pending.append({'draft_id':row['id'],'name':meal['name'],'kcal':meal['kcal']})
+            pending.append({'draft_id':row['id'],'name':meal['name'],'kcal':meal['kcal'],
+                            **{key: meal[key] for key in MEAL_DESCRIPTION_LIMITS if meal.get(key)}})
         daily.append({'day':day,'entries':entries,'meal_totals':assistant.store.totals(day),
                       'meal_drafts':pending,'nutrition_status':resolution(assistant.store,day,now.date().isoformat())})
     return {'time_zone':str(now.tzinfo),'days':daily}

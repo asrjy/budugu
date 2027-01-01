@@ -1,3 +1,4 @@
+import json
 import unittest
 from datetime import datetime
 from unittest.mock import Mock
@@ -75,11 +76,16 @@ class MealLoggingTests(unittest.TestCase):
         self.assertEqual(len(list(self.store.db.execute('SELECT id FROM pending'))), 1)
 
     def test_meal_correction_updates_entry_without_adding_another(self):
-        self.send('Lunch', [RICE_AND_DAL])
+        description = {'summary': 'Rice with yellow dal.', 'note': 'One bowl of rice and two ladles of dal.'}
+        reply, = self.send('Lunch', [{**RICE_AND_DAL, **description}])
+        self.assertIn(description['summary'], reply['body'])
+        self.assertIn(description['note'], reply['body'])
         entry, = self.store.entries(DAY)
         self.send('Correction, that lunch was 350 kcal', [{**RICE_AND_DAL, 'kcal': 350, 'entry_id': entry['id']}])
         latest, = self.store.entries(DAY)
         self.assertEqual(latest['id'], entry['id'])
+        meal = json.loads(latest['body'])
+        self.assertEqual({key: meal[key] for key in description}, description)
         self.assertEqual(self.store.totals(DAY)['kcal'], 350)
 
     def test_explicit_estimate_only_stays_out_of_the_log(self):

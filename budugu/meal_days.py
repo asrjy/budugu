@@ -5,6 +5,19 @@ import re
 
 SLOTS = ('breakfast', 'lunch', 'dinner')
 MEAL_SLOTS = (*SLOTS, 'snack')
+MEAL_DESCRIPTION_LIMITS = {'summary': 120, 'note': 1000}
+
+
+def meal_descriptions(fields):
+    descriptions = {}
+    for key, limit in MEAL_DESCRIPTION_LIMITS.items():
+        if key not in fields:
+            continue
+        value = fields[key]
+        if not isinstance(value, str) or len(value.strip()) > limit:
+            raise ValueError(f'Enter a meal {key} of at most {limit} characters.')
+        descriptions[key] = ' '.join(value.split()) if key == 'summary' else value.strip()
+    return descriptions
 
 
 def meal_slot(meal):

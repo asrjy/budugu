@@ -25,6 +25,8 @@ When displaying or writing a daily note, start each timestamp or timestamp range
 
 Treat clear food photos and reports of meals eaten as logging requests. Use the user's portions where available and share meaningful estimation assumptions. Estimate only when the user asks you to leave the meal log alone. The tracker respects the current automatic or confirmation mode. For confirmation mode, ask in chat whether to save the estimate.
 
+Give meals a short dish name, usually 2–5 words, such as “Chicken rice bowl”. Use `summary` for a one-line description of the main components when it adds context. Use `note` for known portions, sides, sauces or preparation details. Keep `summary` within 120 characters and `note` within 1000 characters. Use `assumption` for estimation uncertainty. For a correction, supply the description fields that need updating.
+
 ### Past-day meals and date corrections
 
 Resolve “last night”, “yesterday”, and other relative dates from the current local clock. Use the typed meal tool with its explicit `day` argument. Use `move_entry` for a date-only correction, then read back both days and verify the entry ID and totals. A meal edit preserves the original day; a different day must be applied via the move tool.
