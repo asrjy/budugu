@@ -8,6 +8,7 @@ import uuid
 from datetime import date, datetime, time, timedelta
 
 from .meal_days import resolution
+from .nutrition import NUTRIENTS, reference_totals, unit_ratio
 
 
 KINDS = {'commitment','knowledge','goal','automation','food','preference','workflow','failure'}
@@ -137,7 +138,7 @@ def validate(kind, body):
     elif kind=='food':
         number(body.get('amount'),positive=True)
         text(body.get('unit'),20)
-        for field in ('kcal','protein','carbs','fat','fiber'):
+        for field in (*NUTRIENTS,'fiber'):
             if field=='fiber' and body.get(field) is None:
                 continue
             if number(body.get(field))<0:
@@ -155,13 +156,22 @@ def validate(kind, body):
 def save(store, kind, title, body, now, identity=None, status=None):
     if kind not in KINDS:
         raise ValueError('Unknown personal record type.')
+    if not isinstance(body,dict):
+        raise ValueError('Supply a reasonably sized structured record.')
     title = text(title,240)
     prior = get(store,identity) if identity else None
     if prior and prior['kind']!=kind:
         raise ValueError('A record type cannot be changed.')
     if prior and kind=='food':
         # Food references are immutable. Preserve historical meal provenance.
-        body = {**prior['body'],**body,'supersedes':prior['id']}
+        previous = prior['body']
+        amount = body.get('amount',previous['amount'])
+        unit = text(body.get('unit',previous['unit']),20)
+        if amount!=previous['amount'] or unit.casefold()!=previous['unit'].strip().casefold():
+            if not all(field in body for field in NUTRIENTS):
+                raise ValueError('Supply the calories and all three macros for a changed serving basis.')
+            body = {'fiber':None,**body}
+        body = {**previous,**body,'supersedes':prior['id']}
         prior = None
         identity = None
     if prior:
@@ -275,10 +285,9 @@ def food_estimate(store,identity,amount,unit):
     if item['kind']!='food':
         raise ValueError('Choose a saved food or recipe.')
     body=item['body']
-    if unit.casefold()!=body['unit'].casefold():
-        raise ValueError('Supply the same unit as the saved serving reference.')
-    scale=number(amount,positive=True)/body['amount']
-    nutrients={key:round(body[key]*scale,1) for key in ('kcal','protein','carbs','fat','fiber') if body.get(key) is not None}
+    amount = number(amount,positive=True)
+    scale = amount*float(unit_ratio(unit,body['unit']))/body['amount']
+    nutrients = reference_totals([{'food':item['title'],'amount':amount,'unit':unit,'reference':body}])
     ingredients=[]
     for recipe_item in body.get('ingredients',[]):
         item_copy=dict(recipe_item)

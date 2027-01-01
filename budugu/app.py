@@ -10,6 +10,7 @@ from .meal_days import MEAL_DESCRIPTION_LIMITS, MEAL_SLOTS, meal_descriptions, m
 from .history import digest, restore_change, run_once
 from .mealify import Mealify
 from .notes import format_note
+from .nutrition import NUTRIENTS
 
 
 ZONE = local_zone()
@@ -219,12 +220,14 @@ class Assistant:
         if is_edit and not any(a['type']=='meal' for a in actions):
             self.store.set('active_draft',None)
 
-    def action(self,a,now,photo,draft):
+    def action(self,a,now,photo,draft, *, nutrition_from_sources=False):
         kind = a['type']
         today = now.date().isoformat()
         if kind=='meal':
             meal = {'day':day_key(a.get('day',today)),'name':short(a['name'],240), 'file_id':photo}
-            for key in ('kcal','protein','carbs','fat'):
+            if any(a.get(key) is None for key in NUTRIENTS):
+                raise ValueError('Supply calories, protein, carbs and fat for a manual meal estimate.')
+            for key in NUTRIENTS:
                 value = float(a[key])
                 if not math.isfinite(value) or not 0<=value<=20_000:
                     raise ValueError('The meal estimate came back with invalid numbers. Try again.')
@@ -239,13 +242,24 @@ class Assistant:
                     raise ValueError(f'This meal is recorded on {entry["day"]}. Use move_entry to change its day.')
                 meal['day'] = entry['day']
                 meal['base_revision'] = digest(dict(entry))
-                existing = {**json.loads(entry['body']),**existing}
+                if not draft:
+                    existing = json.loads(entry['body'])
+            invalidate_reference = existing.get('nutrition_from_sources') and not nutrition_from_sources and (
+                any(meal[key]!=existing.get(key) for key in NUTRIENTS)
+                or ('fiber' in a and a['fiber']!=existing.get('fiber'))
+                or any(key in a and a[key]!=existing.get(key) for key in ('sources','ingredients','food_version_id'))
+            )
+            if invalidate_reference:
+                existing = {key:value for key,value in existing.items()
+                            if key not in ('nutrition_from_sources','sources','ingredients','food_version_id','confidence')}
+            if nutrition_from_sources or existing.get('nutrition_from_sources'):
+                meal['nutrition_from_sources'] = True
             descriptions = meal_descriptions(a)
             for key in MEAL_DESCRIPTION_LIMITS:
                 value = descriptions.get(key, existing.get(key))
                 if value is not None:
                     meal[key] = value
-            fiber = a.get('fiber',existing.get('fiber'))
+            fiber = a.get('fiber',None if invalidate_reference else existing.get('fiber'))
             if fiber is not None:
                 if type(fiber) not in (int,float) or not math.isfinite(fiber) or not 0<=fiber<=20_000:
                     raise ValueError('Use a finite non-negative fiber amount in grams.')
@@ -370,7 +384,7 @@ class Assistant:
     def save_meal(self, payload):
         day = payload['day']
         meal = {key:payload[key] for key in ('name','kcal','protein','carbs','fat')}
-        for key in ('fiber','slot','assumption','sources','ingredients','confidence','food_version_id'):
+        for key in ('fiber','slot','assumption','sources','ingredients','confidence','food_version_id','nutrition_from_sources'):
             if key in payload and payload[key] is not None:
                 meal[key] = payload[key]
         meal.update({key: payload[key] for key in MEAL_DESCRIPTION_LIMITS if payload.get(key)})

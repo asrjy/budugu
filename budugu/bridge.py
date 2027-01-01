@@ -1,7 +1,7 @@
 import hmac
 import json
 import logging
-from concurrent.futures import Future, TimeoutError
+from concurrent.futures import Future, ThreadPoolExecutor, TimeoutError
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Empty, Full, Queue
@@ -34,6 +34,7 @@ class Bridge(ThreadingHTTPServer):
         self.secret = secret.encode()
         self.api_key = api_key
         self.budget_path = budget_path
+        self.nutrition_cache_path = Path(budget_path).parent/'nutrition-cache.sqlite'
         self.connections = Connections(credential_directory)
         self.jobs = Queue(maxsize=16)
 
@@ -46,7 +47,8 @@ class Bridge(ThreadingHTTPServer):
             return
         try:
             with assistant.db:
-                response = dispatch(assistant,request,datetime.now(ZONE),workbook,notion)
+                response = dispatch(assistant,request,datetime.now(ZONE),workbook,notion,
+                                    nutrition_cache_path=self.nutrition_cache_path)
         except (ValueError,KeyError,TypeError) as exc:
             job.set_result({'error':str(exc)[:250]})
         except (RemoteError,requests.RequestException) as exc:
@@ -194,10 +196,7 @@ class Handler(BaseHTTPRequestHandler):
                 budget.db.close()
             return
         if body.get('method')=='lookup_food_nutrition':
-            try:
-                self.send_json(200,{'data':cached_food_lookup(Path(self.server.budget_path).parent/'nutrition-cache.sqlite',body.get('food'),lambda food:lookup_food_nutrition(food,cached=False),body.get('refresh') is True)})
-            except (ValueError,RemoteError) as exc:
-                self.send_json(200,{'error':str(exc)})
+            self.send_json(200,self.lookup_food(body))
             return
         if body.get('method')=='calculate_portions':
             try:
@@ -217,6 +216,30 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_json(200,{'data':data})
             return
         self.send_json(*self.server.request_ledger(body))
+
+    def lookup_food(self, body):
+        def find(food):
+            try:
+                result = cached_food_lookup(self.server.nutrition_cache_path,food,
+                                            lambda name:lookup_food_nutrition(name,cached=False),
+                                            body.get('refresh') is True)
+            except (ValueError,RemoteError) as exc:
+                return {'error':str(exc)}
+            if body.get('compact') is True:
+                matches = [{'fdc_id':int(match['source'].split('/')[-2]),'food':match['food']}
+                           for match in result['matches']]
+                return {'matches':matches}
+            return result
+
+        food = body.get('food')
+        if isinstance(food,list):
+            if not 1<=len(food)<=6 or not all(isinstance(name,str) for name in food):
+                return {'error':'Provide one to six food names.'}
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(find,food))
+            return {'data':{'foods':[{'food':name,**result} for name,result in zip(food,results)]}}
+        result = find(food)
+        return result if 'error' in result else {'data':result}
 
     def complete(self,body):
         messages = body.get('messages')

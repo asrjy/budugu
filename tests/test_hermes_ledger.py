@@ -1,8 +1,18 @@
+import json
+import tempfile
 import unittest
 from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from budugu.app import Assistant, ZONE
+from budugu.bridge import Handler
+from budugu.clients import RemoteError
 from budugu.ledger import dispatch
+from budugu.miniapp_data import scale_meal
+from budugu.nutrition import usda_source
+from budugu.nutrition_cache import lookup
 from budugu.sheets import month_rows
 from budugu.store import Store
 from budugu.notion_blocks import extra_daily_values
@@ -45,6 +55,89 @@ class HermesLedgerTests(unittest.TestCase):
         self.assertIn('Logged meal',messages[0]['body'])
         rows = list(self.store.db.execute('SELECT body FROM outbox'))
         self.assertEqual([row['body'] for row in rows],['Previously queued reminder'])
+
+    def test_compact_lookup_to_preview_and_meal_log_uses_cached_usda_values(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        cache = Path(temporary.name)/'nutrition-cache.sqlite'
+        handler = Handler.__new__(Handler)
+        handler.server = SimpleNamespace(nutrition_cache_path=cache)
+        rice = {'food':'Cooked rice','unit':'g','reference_amount':100,'source':usda_source(123),
+                'kcal':130,'protein':2.7,'carbs':28,'fat':0.3,'fiber':1}
+
+        def fetch(food, *, cached):
+            if food=='Cooked rice':
+                return {'matches':[rice]}
+            raise RemoteError('No match.')
+
+        with patch('budugu.bridge.lookup_food_nutrition',side_effect=fetch):
+            result = handler.lookup_food({'food':['Cooked rice','Missing food'],'compact':True})
+        self.assertEqual(result['data']['foods'],[
+            {'food':'Cooked rice','matches':[{'fdc_id':123,'food':'Cooked rice'}]},
+            {'food':'Missing food','error':'No match.'},
+        ])
+        operation = {'type':'meal','name':'Cooked rice','items':[{'fdc_id':123,'amount':150,'unit':'g'}]}
+        request = {'method':'apply_action','action':{**operation,'preview':True}}
+        result = dispatch(self.assistant,request,NOW,nutrition_cache_path=cache)
+        self.assertIn('195 kcal',result['messages'][0]['body'])
+        self.assertEqual(self.store.entries(DAY),[])
+        request = {'method':'apply_action','action':operation,'operation_id':'rice'}
+        result = dispatch(self.assistant,request,NOW,nutrition_cache_path=cache)
+        self.assertEqual(result['sources'][0]['url'],rice['source'])
+        self.assertEqual(dispatch(self.assistant,request,NOW),result)
+        entry, = self.store.entries(DAY)
+        meal = json.loads(entry['body'])
+        self.assertEqual(meal['kcal'],195)
+        self.assertEqual(meal['ingredients'][0]['reference']['kcal'],130)
+
+    def test_meal_confirmation_and_resize_use_the_original_reference_values(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        cache = Path(temporary.name)/'nutrition-cache.sqlite'
+        reference = {'food':'Cooked rice','unit':'g','reference_amount':100,'source':usda_source(123),
+                     'kcal':130,'protein':2.7,'carbs':28,'fat':0.3}
+        lookup(cache,'Cooked rice',lambda _: {'matches':[reference]})
+        self.apply(type='meal_logging',mode='confirm')
+        action = {'type':'meal','name':'Cooked rice','items':[{'fdc_id':123,'amount':1,'unit':'g'}]}
+        dispatch(self.assistant,{'method':'apply_action','action':action},NOW,nutrition_cache_path=cache)
+        draft_id, = self.store.db.execute("SELECT id FROM pending WHERE kind='meal'").fetchone()
+        lookup(cache,'Cooked rice',lambda _: {'matches':[{**reference,'kcal':200}]},refresh=True)
+        self.apply(type='apply',draft_id=draft_id)
+        entry, = self.store.entries(DAY)
+        meal = json.loads(entry['body'])
+        self.assertEqual(meal['kcal'],1.3)
+        self.assertNotIn('fiber',meal)
+        self.assertEqual(scale_meal(meal,10)['protein'],0.3)
+        self.assertEqual(meal['kcal'],13)
+
+    def test_saved_food_versions_and_label_corrections_keep_fiber_coverage_accurate(self):
+        oat_label = {'name':'Oat drink package label'}
+        saved = self.apply(type='record_save',kind='food',title='Oat drink',body={
+            'amount':100,'unit':'ml','kcal':42,'protein':1,'carbs':6,'fat':1.5,'fiber':1,'sources':[oat_label],
+        })
+        self.apply(type='record_save',kind='food',title='Oat drink',id=saved['id'],body={'kcal':50})
+        items = [{'food_version_id':saved['id'],'amount':0.2,'unit':'l'}]
+        self.apply(type='meal',name='Oat drink',items=items)
+        entry, = self.store.entries(DAY)
+        self.assertEqual(self.store.totals(DAY)['kcal'],84)
+        self.assertEqual(self.store.totals(DAY)['fiber'],2)
+        items.append({'food':'Coffee','amount':50,'unit':'ml','source':{'name':'Coffee label'},'reference':{
+            'amount':100,'unit':'ml','kcal':2,'protein':0,'carbs':0,'fat':0,
+        }})
+        self.apply(type='meal',name='Oat latte',entry_id=entry['id'],items=items)
+        current = json.loads(self.store.entries(DAY)[0]['body'])
+        self.assertEqual(current['kcal'],85)
+        self.assertNotIn('fiber',current)
+        self.assertNotIn('food_version_id',current)
+        self.assertEqual(current['sources'],[oat_label,{'name':'Coffee label'}])
+        with self.assertRaisesRegex(ValueError,'Cannot scale ml to g'):
+            self.apply(type='meal',name='Invalid units',items=[{**items[0],'unit':'g'}])
+        self.assertEqual(len(self.store.entries(DAY)),1)
+        self.apply(type='meal',name='Oat latte',entry_id=entry['id'],kcal=90,protein=2,carbs=12,fat=3)
+        corrected = json.loads(self.store.entries(DAY)[0]['body'])
+        self.assertEqual(corrected['kcal'],90)
+        self.assertNotIn('nutrition_from_sources',corrected)
+        self.assertNotIn('ingredients',corrected)
 
     def test_garmin_command_dispatches_without_model(self):
         self.assistant.garmin_refresh = lambda now: 'Garmin refreshed.'

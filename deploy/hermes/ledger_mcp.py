@@ -56,14 +56,20 @@ def apply_action(action: dict, operation_id: str = '') -> dict:
 
 
 @mcp.tool()
-def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
+def log_meal(name: str, kcal: float | None = None, protein: float | None = None,
+             carbs: float | None = None, fat: float | None = None,
              day: str = '', entry_id: int | None = None, assumption: str = '',
              price_inr: float | None = None, price_estimated: bool | None = None,
              preview: bool = False, fiber: float | None = None, slot: str = '',
              sources: list[dict] | None = None, ingredients: list[dict] | None = None,
              confidence: str = '', food_version_id: str = '', operation_id: str = '', occurrence: int = 1,
-             summary: str | None = None, note: str | None = None) -> dict:
-    """Log or correct a meal with calories, grams of macros, dietary fiber, and optional price in INR.
+             summary: str | None = None, note: str | None = None, items: list[dict] | None = None) -> dict:
+    """Calculate and log a meal from items, or log supplied totals in kcal and grams.
+
+    Prefer items with amount, unit, and either fdc_id from a USDA search or a saved
+    food_version_id. For a label use food, amount, unit, source {name, url}, and
+    reference {amount, unit, kcal, protein, carbs, fat, optional fiber} on the label's basis.
+    For items, omit all manual nutrition fields. Otherwise pass kcal, protein, carbs and fat.
 
     Use day=YYYY-MM-DD for a meal eaten on a previous or future date. Omit day
     for today or to preserve an existing meal's date when editing through entry_id.
@@ -74,9 +80,10 @@ def log_meal(name: str, kcal: float, protein: float, carbs: float, fat: float,
     components and note (up to 1000 characters) for portions or preparation details.
     Omit these fields to keep them on a correction, or pass empty text to clear them.
     """
-    action = {'type':'meal','name':name,'kcal':kcal,'protein':protein,'carbs':carbs,
-              'fat':fat,'assumption':assumption,'preview':preview}
-    for key,value in [('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),('fiber',fiber),('sources',sources),('ingredients',ingredients)]:
+    action = {'type':'meal','name':name,'assumption':assumption,'preview':preview}
+    for key,value in [('kcal',kcal),('protein',protein),('carbs',carbs),('fat',fat),('items',items),
+                      ('entry_id',entry_id),('price_inr',price_inr),('price_estimated',price_estimated),
+                      ('fiber',fiber),('sources',sources),('ingredients',ingredients)]:
         if value is not None:
             action[key] = value
     if summary is not None:
@@ -439,13 +446,13 @@ def search_web(query: str, domains: list[str] | None = None) -> dict:
 
 
 @mcp.tool()
-def lookup_food_nutrition(food: str, refresh: bool = False) -> dict:
-    """Get live USDA FoodData Central matches for a generic food, per 100 g.
+def lookup_food_nutrition(food: str | list[str], refresh: bool = False, compact: bool = False) -> dict:
+    """Search USDA for one or up to six generic foods. Include the cooked or raw form.
 
-    Include the cooked or raw form in the name. Choose a matching description and
-    cite its USDA URL. Use search_web for branded products or unmatched foods.
+    Use compact=true for meal calculations and pass selected fdc_ids to log_meal.
+    Full matches contain nutrient values per 100 g. Use search_web for brands or unmatched foods.
     """
-    return call('lookup_food_nutrition',food=food,refresh=refresh)
+    return call('lookup_food_nutrition',food=food,refresh=refresh,compact=compact)
 
 
 @mcp.tool()
@@ -454,8 +461,8 @@ def calculate_portions(items: list[dict]) -> dict:
 
     Each item has food, amount, reference_amount, unit (g, ml, serving, or piece),
     kcal, protein, carbs, fat, and optional fiber in grams. Nutrients are the values at reference_amount.
-    Use the same unit for both amounts and obtain reference values from actual labels
-    or sources before calling. This tool does not log a meal.
+    Supply reference_unit when the source's unit differs; only compatible mass or
+    volume units can be converted. For a meal preview or write, prefer log_meal with items.
     """
     return call('calculate_portions',items=items)
 

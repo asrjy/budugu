@@ -2,6 +2,7 @@
 import json
 import re
 from datetime import date, datetime, timedelta
+from fractions import Fraction
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from .history import digest, run_once
 from .ledger import delete_entry, move_entry, run_action
 from .meal_days import MEAL_DESCRIPTION_LIMITS, SLOTS, meal_descriptions, meal_slot, resolution, set_skipped
 from .notes import format_note
+from .nutrition import reference_totals
 from .personal import find, goal_progress, text
 from .store import week_end_for_day
 from .weekly import latest_closed_week, local_weekly_rows
@@ -233,15 +235,20 @@ def foods_view(store):
 
 
 def scale_meal(meal, factor):
-    for key in NUTRIENTS:
-        if meal.get(key) is not None:
-            value = round(meal[key] * factor, 1)
-            if value > 20_000:
-                raise ValueError('The adjusted nutrition exceeds the supported range.')
-            meal[key] = value
-    for ingredient in meal.get('ingredients', []):
-        if type(ingredient.get('amount')) in (int, float):
-            ingredient['amount'] = round(ingredient['amount'] * factor, 3)
+    ingredients = meal.get('ingredients', [])
+    if meal.get('nutrition_from_sources'):
+        multiplier = Fraction(str(factor))
+        for ingredient in ingredients:
+            ingredient['amount'] = float(Fraction(str(ingredient['amount'])) * multiplier)
+        totals = reference_totals(ingredients)
+    else:
+        totals = {key: round(meal[key] * factor, 1) for key in NUTRIENTS if meal.get(key) is not None}
+        for ingredient in ingredients:
+            if type(ingredient.get('amount')) in (int, float):
+                ingredient['amount'] = round(ingredient['amount'] * factor, 3)
+    if any(value > 20_000 for value in totals.values()):
+        raise ValueError('The adjusted nutrition exceeds the supported range.')
+    meal.update(totals)
     original = meal.get('assumption') or ''
     meal['assumption'] = (f'Portion adjusted to {factor:.0%} of the previous entry. ' + original).strip()[:1000]
     return meal

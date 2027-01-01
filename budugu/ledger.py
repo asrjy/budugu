@@ -5,6 +5,8 @@ from .app import day_key, short
 from .history import read_history, restore_change, run_once
 from .meal_days import MEAL_DESCRIPTION_LIMITS, resolution, set_skipped
 from .notes import format_note
+from .nutrition import NUTRIENTS, meal_from_references
+from .nutrition_cache import reference as cached_nutrition_reference
 from .projection import conflicts, restore_projection
 from . import personal, learning
 from .trends import compare as compare_trends
@@ -107,7 +109,7 @@ def entry_label(row):
     return value['name'] if row['kind']=='meal' else str(value)
 
 
-def run_action(assistant, operation, now):
+def run_action(assistant, operation, now, *, nutrition_cache_path=None):
     kind = operation['type']
     if kind in ('meal','track','note','move_entry') and 'date' in operation:
         if 'day' in operation and operation['day']!=operation['date']:
@@ -168,19 +170,30 @@ def run_action(assistant, operation, now):
     if kind not in {'meal','track','note','layout','reminder','cancel','memory','forget',
                     'meal_logging','checkins','apply','drop','undo_memory'}:
         raise ValueError('Unsupported tracker action.')
+    sourced = kind=='meal' and 'items' in operation
+    if sourced:
+        if operation.keys() & {*NUTRIENTS,'fiber','sources','ingredients','food_version_id'}:
+            raise ValueError('Supply source-backed items or manual nutrition fields, one at a time.')
+        calculation = meal_from_references(operation['items'],
+                                           lambda identity: personal.get(assistant.store,identity),
+                                           lambda source: cached_nutrition_reference(nutrition_cache_path,source))
+        operation = {**operation,**calculation,'confidence':operation.get('confidence')}
     cursor = assistant.db.execute('SELECT COALESCE(MAX(id),0) FROM outbox').fetchone()[0]
     if kind in ('apply','drop'):
         assistant.callback(f"{kind}:{int(operation['draft_id'])}",now)
     elif kind=='undo_memory':
         assistant.undo()
     else:
-        assistant.action(operation,now,None,None)
+        assistant.action(operation,now,None,None,nutrition_from_sources=sourced)
     rows = list(assistant.db.execute('SELECT body,markup FROM outbox WHERE id>? ORDER BY id',(cursor,)))
     assistant.db.execute('DELETE FROM outbox WHERE id>?',(cursor,))
-    return {'messages':[dict(row) for row in rows]}
+    result = {'messages':[dict(row) for row in rows]}
+    if sourced:
+        result['sources'] = calculation['sources']
+    return result
 
 
-def dispatch(assistant, request, now, workbook=None, notion=None):
+def dispatch(assistant, request, now, workbook=None, notion=None, *, nutrition_cache_path=None):
     method = request['method']
     if method=='mealify':
         handled = assistant.mealify.handle(request['update'],now)
@@ -231,7 +244,7 @@ def dispatch(assistant, request, now, workbook=None, notion=None):
         return read_history(assistant.store,request.get('limit',20),request.get('entity'),request.get('key'))
     if method=='apply_action':
         return run_once(assistant.db,request.get('operation_id'),request['action'],
-                        lambda: run_action(assistant,request['action'],now))
+                        lambda: run_action(assistant,request['action'],now,nutrition_cache_path=nutrition_cache_path))
     if method in ('notion_layout','notion_records','notion_page_blocks'):
         if notion is None:
             raise ValueError('Notion is not configured for this tracker.')

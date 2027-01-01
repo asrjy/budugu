@@ -41,6 +41,20 @@ class NutritionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             calculate_portions([{'food':'rice','unit':'g','amount':float('inf')}])
 
+    def test_matching_dimensions_convert_but_weight_and_volume_do_not(self):
+        item = {'food':'rice','amount':0.125,'unit':'kg','reference_amount':100,
+                'reference_unit':'g','kcal':130,'protein':2.7,'carbs':28,'fat':0.3}
+        self.assertEqual(calculate_portions([item])['totals']['kcal'],162.5)
+        with self.assertRaisesRegex(ValueError,'Cannot scale g to ml'):
+            calculate_portions([{**item,'unit':'ml'}])
+
+    def test_rounds_once_at_the_requested_precision(self):
+        item = {'food':'sample','amount':1,'unit':'g','reference_amount':1,
+                'kcal':1.449,'protein':0,'carbs':0,'fat':0,'fiber':0}
+        self.assertEqual(calculate_portions([item],places=1)['totals']['kcal'],1.4)
+        optional = {**item,'amount':0,'fiber':None}
+        self.assertEqual(calculate_portions([item,optional])['totals']['fiber'],0)
+
 
 class WebSearchTests(unittest.TestCase):
     def setUp(self):

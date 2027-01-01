@@ -51,6 +51,15 @@ class PersonalTests(unittest.TestCase):
         self.assertNotIn('fiber',got)
         self.assertEqual(got['sources'],[{'url':'label'}])
 
+    def test_changing_saved_food_serving_requires_nutrition_on_the_new_basis(self):
+        values = {'kcal':380,'protein':10,'carbs':60,'fat':8}
+        original = self.save('food','Oats',{'amount':100,'unit':'g','fiber':5,**values})
+        with self.assertRaisesRegex(ValueError,'changed serving basis'):
+            self.save('food','Oats',{'amount':50},id=original['id'])
+        updated = self.save('food','Oats',{'amount':50,**{key:value/2 for key,value in values.items()}},id=original['id'])
+        self.assertIsNone(updated['body']['fiber'])
+        self.assertEqual(updated['body']['kcal'],190)
+
     def test_adaptive_reminder_skips_resolved_slots(self):
         self.store.set('meal_checkin_schedule',{'breakfast':'18:00','lunch':'18:00'})
         self.act('meal_skip',slot='breakfast')
