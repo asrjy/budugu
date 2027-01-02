@@ -4,7 +4,8 @@ import hashlib
 import json
 
 message_identity = contextvars.ContextVar('budugu_message_identity', default='')
-MUTATIONS = {'study_card','study_plan','apply_action','log_meal','move_entry','meal_skip','undo_change','resolve_projection','save_record','change_record_status','delete_record',
+message_text = contextvars.ContextVar('budugu_message_text', default='')
+MUTATIONS = {'deniki_log_expense','study_card','study_plan','apply_action','log_meal','move_entry','meal_skip','undo_change','resolve_projection','save_record','change_record_status','delete_record',
              'learn_preference','forget_learning','validate_workflow','execute_workflow','record_failure','observe_workflow'}
 
 
@@ -29,9 +30,12 @@ def install():
         chat = getattr(source,'chat_id',None)
         identity = f'telegram:{chat}:{update if update is not None else message}' if chat and (update is not None or message is not None) else ''
         token = message_identity.set(identity)
+        text = getattr(event,'text','') if not getattr(event,'internal',False) else ''
+        text_token = message_text.set(text[:4000] if isinstance(text,str) else '')
         try:
             return await original_message(self,event,*args,**kwargs)
         finally:
+            message_text.reset(text_token)
             message_identity.reset(token)
 
     def make_handler(server_name,tool_name,tool_timeout):
@@ -40,6 +44,8 @@ def install():
             return handler
 
         def with_identity(args,**kwargs):
+            if tool_name=='deniki_log_expense':
+                args = {**args,'owner_text':message_text.get()}
             turn = message_identity.get()
             if not turn:
                 # Hermes sets these correlation context variables while

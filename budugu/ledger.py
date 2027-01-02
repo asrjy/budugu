@@ -8,7 +8,7 @@ from .notes import format_note
 from .nutrition import NUTRIENTS, meal_from_references
 from .nutrition_cache import reference as cached_nutrition_reference
 from .projection import conflicts, restore_projection
-from . import personal, learning
+from . import deniki, deniki_review, personal, learning
 from .trends import compare as compare_trends
 from .recovery import read as read_recovery
 from .commands import render as render_command
@@ -209,6 +209,18 @@ def dispatch(assistant, request, now, workbook=None, notion=None, *, nutrition_c
                            request.get('operation_id'),request.get('explicit') is True)
     if method=='command':
         return {'message':render_command(assistant,request['command'],now,request.get('operation_id'),request.get('args',''))}
+    if method=='deniki_options':
+        return deniki.options(assistant.db)
+    if method=='deniki_read':
+        return deniki.read_expenses(assistant.db,request.get('start'),request.get('end'),now)
+    if method=='deniki_log_expense':
+        action = deniki_review.owner_choices(request['expense'],request.get('owner_text'))
+        return run_once(assistant.db,request.get('operation_id'),{'type':method,**action},
+                        lambda: deniki_review.capture(assistant.store,action,now))
+    if method=='deniki_callback':
+        return deniki_review.callback(assistant.store,request['data'],now,request.get('message_id'))
+    if method=='deniki_category_reply':
+        return deniki_review.category_reply(assistant.store,request['message_id'],request['text'],now)
     if method=='refresh_garmin':
         return {'message':assistant.refresh_garmin(now)}
     if method=='read_entries':

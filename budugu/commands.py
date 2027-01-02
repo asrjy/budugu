@@ -13,12 +13,15 @@ from .budget_forecast import forecast
 from .notes import format_note
 
 
-COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','money','study','insights')
+COMMANDS = ('today','week','spend','status','undo','reminders','sync','goals','commitments','study','insights','deniki')
 
 
 def render(assistant, command, now, operation_id=None, args=''):
     store=assistant.store
     day=now.date()
+    if command=='deniki':
+        from .deniki import command as deniki_command
+        return deniki_command(store,args,now,operation_id)
     if command=='study':
         from .study import render as render_study
         return render_study(store,args,now,operation_id)
@@ -38,9 +41,6 @@ def render(assistant, command, now, operation_id=None, args=''):
         details = '\n\n'.join(describe(item) for item in findings[:4])
         return (f"Insights · last 90 completed days\n\n{details}\n\n"
                 "Each comparison shows group medians and the number of matched days. Associations only.")
-    if command=='money':
-        from .money import render as money_summary
-        return money_summary(now, os.environ.get('BUDUGU_FOLD_SNAPSHOT'), args, store=store)
     if command=='today':
         key=day.isoformat()
         result=resolution(store,key,key)

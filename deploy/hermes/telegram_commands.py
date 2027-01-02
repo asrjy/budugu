@@ -17,11 +17,13 @@ COMMANDS = (GARMIN_COMMAND,('today','Today’s tracker'),('week','Weekly tracker
     ('spend','Actual AI spending and allowance'),('status','Budugu and integration health'),
     ('undo','Undo the latest supported change'),('reminders','Upcoming reminders'),
     ('sync','Queue tracker synchronization'),('goals','Active personal goals'),
-    ('commitments','Outstanding commitments'),('money','Today’s Fold spending'),('study','Study plan and available time'),
+    ('commitments','Outstanding commitments'),('study','Study plan and available time'),
     ('insights','Patterns in sleep, recovery and daily habits'),
+    ('deniki','Deniki spending and sync'),
     MEALIFY_COMMAND)
 MEALIFY_REQUEST = re.compile(r'^\s*(?:/mealify(?:@\w+)?|mealify)(?=$|[\s:])',re.I)
 MEALIFY_NUMBER = re.compile(r'^\s*[0-9]{1,3}\s*$')
+CATEGORY_PROMPT = 'Reply to this message with the new category name.'
 
 
 def owner_message(message, user=None):
@@ -49,7 +51,7 @@ def request_ledger(payload):
 def request_command(command,operation_id=None,args=''):
     try:
         payload = {'method':'refresh_garmin'} if command=='garmin' else {'method':'command','command':command,'operation_id':operation_id}
-        if command in ('money','study','insights'):
+        if command in ('study','insights','deniki'):
             payload['args'] = args
         payload = request_ledger(payload)
         if isinstance(payload.get('error'),str):
@@ -136,6 +138,66 @@ async def mealify_update(update,context):
     raise ApplicationHandlerStop
 
 
+async def deniki_button(update,context):
+    from telegram import InlineKeyboardMarkup
+    from telegram.error import TelegramError
+    from telegram.ext import ApplicationHandlerStop
+
+    query = update.callback_query
+    if not owner_message(update.effective_message,update.effective_user):
+        raise ApplicationHandlerStop
+    try:
+        await query.answer()
+    except TelegramError:
+        pass
+    try:
+        result = await asyncio.to_thread(request_ledger,{'method':'deniki_callback','data':query.data,
+                                                        'message_id':update.effective_message.message_id})
+        if result.get('error'):
+            await update.effective_message.reply_text(result['error'])
+        else:
+            state = result['data']
+            markup = InlineKeyboardMarkup.de_json({'inline_keyboard':state['buttons']},context.bot)
+            await query.edit_message_text(state['text'],reply_markup=markup)
+    except TelegramError:
+        log.info('Deniki card was already updated or no longer available.')
+    except (OSError, ValueError, KeyError, TypeError):
+        try:
+            await update.effective_message.reply_text('Could not refresh the Deniki draft. Tap the button again.')
+        except TelegramError:
+            pass
+    raise ApplicationHandlerStop
+
+
+async def deniki_category_reply(update,context):
+    from telegram import InlineKeyboardMarkup
+    from telegram.error import TelegramError
+    from telegram.ext import ApplicationHandlerStop
+
+    message = update.effective_message
+    if not owner_message(message,update.effective_user):
+        return
+    parent = message.reply_to_message
+    if not (parent and parent.from_user and parent.from_user.id==context.bot.id
+            and (parent.text or '').endswith(CATEGORY_PROMPT)):
+        return
+    try:
+        response = await asyncio.to_thread(request_ledger,{'method':'deniki_category_reply',
+                                           'message_id':parent.message_id,'text':message.text})
+        result = response.get('data',response)
+        if result.get('error'):
+            await message.reply_text(result['error'])
+        else:
+            markup = InlineKeyboardMarkup.de_json({'inline_keyboard':result['buttons']},context.bot)
+            await parent.edit_text(result['text'],reply_markup=markup)
+    except (OSError, ValueError, KeyError, TypeError, TelegramError):
+        try:
+            await message.reply_text('Could not update the category. Reopen the draft and try again.')
+        except TelegramError:
+            pass
+    raise ApplicationHandlerStop
+
+
 def install_telegram_commands():
     from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
     from hermes_cli import commands
@@ -152,6 +214,9 @@ def install_telegram_commands():
                 if command!=MEALIFY_COMMAND[0]:
                     self.add_handler(CommandHandler(command,deterministic_command,block=True),group=group)
             self.add_handler(CallbackQueryHandler(mealify_update,pattern=r'^mealify:',block=True),group=group)
+            self.add_handler(CallbackQueryHandler(deniki_button,pattern=r'^dn:',block=True),group=group)
+            self.add_handler(MessageHandler(filters.REPLY & filters.TEXT & ~filters.COMMAND,deniki_category_reply,
+                                            block=True),group=group-1)
             self.add_handler(MessageHandler(filters.PHOTO | filters.Regex(MEALIFY_REQUEST) |
                                             filters.Regex(MEALIFY_NUMBER),mealify_update,block=True),group=group)
         return result

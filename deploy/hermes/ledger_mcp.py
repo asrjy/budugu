@@ -12,7 +12,7 @@ mcp = FastMCP('Budugu tracker')
 
 
 def call(method, **arguments):
-    if method=='apply_action':
+    if method in ('apply_action','deniki_log_expense'):
         arguments['operation_id'] = arguments.get('operation_id') or uuid.uuid4().hex
     payload = json.dumps({'method':method,**arguments}).encode()
     bridge_url = os.environ.get('BUDUGU_BRIDGE_URL','http://127.0.0.1:18769').rstrip('/')
@@ -36,6 +36,35 @@ def read_entries(start: str = '', end: str = '') -> dict:
 def read_settings() -> dict:
     """Get local time, active tracker backend and URL, tracker IDs, memory, reminders and preferences."""
     return call('read_settings')
+
+
+@mcp.tool()
+def deniki_options() -> dict:
+    """Read Deniki's active spending categories, payment sources, and explicit default source."""
+    return call('deniki_options')
+
+
+@mcp.tool()
+def deniki_read(start: str = '', end: str = '') -> dict:
+    """Read synced Deniki expenses and exact totals for an inclusive date range. Defaults to today."""
+    return call('deniki_read',start=start,end=end)
+
+
+@mcp.tool()
+def deniki_log_expense(amount_paise: int, payee: str, category: str = '', source: str = '', note: str = '',
+                       day: str = '', operation_id: str = '', tags: list[str] | None = None,
+                       review: bool = False, owner_text: str = '') -> dict:
+    """Capture a Deniki expense. Use integer paise (450 INR is 45000 paise).
+
+    Pass the payee as supplied. The gateway supplies owner_text so the worker can read explicit
+    category and source labels or show their pickers. Pass explicit tag names only. Omit day for today.
+    Optional review shows the Telegram card even for a complete expense.
+    The result indicates whether it was queued or sent for review.
+    """
+    return call('deniki_log_expense',operation_id=operation_id,owner_text=owner_text,expense={
+        'amount_paise':amount_paise,'payee':payee,'category':category,'source':source,'note':note,'day':day,
+        'tags':tags or [],'review':review,
+    })
 
 
 @mcp.tool()

@@ -141,6 +141,10 @@ Garmin refreshes today's readings when relevant entries are logged, and checks c
 
 Choose `/garmin` from the Telegram command menu to pull today's latest Garmin readings immediately. Budugu saves the available measurements and updates the daily Notion page when configured. It reports whether the page was updated or synchronization is still queued. The command calls the worker directly and consumes zero AI tokens.
 
+### Deniki (optional)
+
+Connect the Android ledger to see logged expenses in Telegram, get a reminder when none are logged, or queue an expense for your phone to save. Use `/deniki` to see today's synced spending. [Deniki setup and workflow](docs/deniki-plan.md)
+
 ## Everyday commands and personal records
 
 In Hermes mode the Telegram menu routes `/garmin`, `/today`, `/week`, `/spend`, `/status`, `/undo`, `/reminders`, `/sync`, `/goals` and `/commitments` directly to the worker. These commands need zero model inference. The standalone worker supports the corresponding commands.
@@ -498,15 +502,3 @@ The [interactive blueprint](docs/index.html) runs entirely in a browser from the
 | `docs/index.html` | Interactive ecosystem blueprint |
 
 Use the portable CLI for a fresh instance. The legacy deployment scripts are retained for deployments already using the earlier systemd arrangement.
-
-### Fold spending
-
-With `BUDUGU_FOLD_SNAPSHOT` set to a readable spending snapshot, `/money` reports today's Fold-linked bank and credit-card spending. At midnight local time, the worker waits for the next Fold refresh and queues the completed day's report. It reports unavailable data if the refresh has not arrived by 00:05. Use `/money yesterday`, `/money week` (Monday to today), `/money month`, `/money YYYY-MM-DD`, or `/money YYYY-MM-DD to YYYY-MM-DD` for other periods. The snapshot initially covers 90 days, retains up to 366 days as it grows, and rechecks the latest seven days for late imports. Missing or stale snapshots are reported as unavailable.
-
-On the Mac, `uv run scripts/fold_snapshot.py` uses the existing Fold scripts and Keychain login. Set `BUDUGU_FOLD_SCRIPTS` to their parent directory if needed. Keep snapshots private. They include account labels, sync status, times, merchant names, categories and amounts. Raw narrations, OAuth credentials and full account numbers are not required in the snapshot. The exporter skips cash-flow exclusions, split children, identified investments, internal transfers and credit card repayments. Refunds are recognised by refund group or Refund/Return category on credits and reduce spending on the credit date. Untagged transactions can still be misclassified.
-
-Use `/money help` for syntax. Add a period after `transactions`, `categories`, `merchants`, `compare`, `subscriptions`, `cards` or `unusual`. Append `page 2` for the next ten rows. Week and month compare against the same elapsed portion of the previous calendar period, capped at month end. Other ranges compare with the immediately preceding equal number of days. Subscriptions include tagged purchases and estimated weekly or monthly repeats of the same merchant and amount. Unusual purchases are at least ₹5,000 and at least three times the prior 90 days' median purchase when available. Use `/money budget set 30000` to set a recurring monthly limit in rupees, `/money budget` to check progress or `/money budget clear` to remove it. Use `/money sync` to check missing connections or refreshes older than 48 hours. After the midnight report, the worker sends a correction if yesterday's net changes during the following day.
-
-For unlinked accounts only, place a private UTF-8 `statements.csv` beside the snapshot (on the VM, owned by budugu-fold with mode 0640). Use the header `date,account,id,source,amount,merchant,category` and rows like `2026-12-24,Canara,txn1,bank,210.50,Shop,Groceries`. Use IST dates, a masked label, a stable unique transaction reference per account, bank or credit_card, positive INR purchases and negative refunds. Remove income, repayments, transfers and investments before import. Replace the file atomically with the full history. Duplicate account/reference pairs are counted once and conflicting rows cause an error. Only covered dates are included. Remove overlapping CSV rows if the account becomes linked to Fold.
-
-For an always-on worker, run the snapshot script on the VM under a dedicated service account. Set `BUDUGU_FOLD_OAUTH_DIR` to an account-private directory containing a random 32-byte-or-longer encryption key in a file named `key`. Run the script once with `--authorize` and forward local TCP port 8769 to port 8769 on the VM over SSH. Open the resulting loopback link on the computer running that tunnel. The job can then run without `--authorize` and refresh its read-only grant. Save only successful snapshots atomically so failed refreshes leave the previous timestamp in place.

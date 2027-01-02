@@ -30,6 +30,7 @@ from .recovery import RecoverySync
 from .meal_days import checkins as meal_checkins
 from .health import check as check_health
 from . import insights, study
+from .deniki import DenikiServer
 
 
 log = logging.getLogger('budugu')
@@ -102,6 +103,16 @@ def run():
         return
     if not store.get('owner') and (args.worker or len(pairing)<20):
         raise SystemExit('Run budugu setup to pair an owner, or configure a pairing code of at least 20 characters in standalone mode.')
+    deniki = None
+    if os.environ.get('BUDUGU_DENIKI_PORT') and not args.sync_once:
+        try:
+            port = int(os.environ['BUDUGU_DENIKI_PORT'])
+            if not 1024 <= port <= 65535:
+                raise ValueError('BUDUGU_DENIKI_PORT must be between 1024 and 65535.')
+            deniki = DenikiServer(port, state/'state.sqlite', ZONE)
+            deniki.start()
+        except (ValueError, OSError) as exc:
+            raise SystemExit(f'Could not start Deniki sync. {exc}') from exc
     assistant = Assistant(store,tg,model,pairing,spreadsheet,
                           tracker_url=store.get(CONFIG_KEY,{}).get('url') if notion else None,
                           tracker_backend='notion' if notion else 'sheets' if workbook else 'local')
@@ -247,8 +258,11 @@ def run():
                         if message:
                             tg.api('sendMessage',chat_id=owner,**message)
                     else:
+                        markup = json.loads(row['markup']) if row['markup'] else None
+                        deniki_card = markup and any(button.get('callback_data','').startswith('dn:')
+                                                    for buttons in markup.get('inline_keyboard', []) for button in buttons)
                         tg.api('sendMessage',chat_id=owner,text=row['body'],
-                               **({'reply_markup':json.loads(row['markup'])} if row['markup'] and not bridge else {}))
+                               **({'reply_markup':markup} if markup and (not bridge or deniki_card) else {}))
                     with store.db:
                         store.db.execute('DELETE FROM outbox WHERE id=?',(row['id'],))
                     outgoing_retry = 5
@@ -295,6 +309,9 @@ def run():
     if miniapp:
         miniapp.shutdown()
         miniapp.server_close()
+    if deniki:
+        deniki.shutdown()
+        deniki.server_close()
     if bridge:
         bridge.shutdown()
         bridge.server_close()

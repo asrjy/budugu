@@ -11,6 +11,7 @@ from .recovery import install as install_recovery
 from .learning import install as install_learning
 from .notes import format_note
 from .study import install as install_study
+from .deniki import install as install_deniki
 
 
 def week_end_for_day(day):
@@ -72,6 +73,7 @@ class Store:
         install_recovery(self.db)
         install_learning(self.db)
         install_study(self.db)
+        install_deniki(self.db)
         self.db.commit()
 
     def get(self, key, default=None):
